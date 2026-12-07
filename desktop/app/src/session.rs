@@ -116,6 +116,19 @@ impl Session {
                 }
             }
         }
+        // TUN mode needs administrator rights: asked for as it is switched
+        // on, not later in the middle of a connection. Refused, it stays off.
+        if settings.tun && !before.tun && tun::is_available() {
+            let tun = self.tun.clone();
+            let (port, scope) = (settings.socks_port, tun_scope(&settings));
+            let granted = tauri::async_runtime::spawn_blocking(move || tun.authorize(port, &scope))
+                .await
+                .map_err(|error| anyhow!("{error}"))?;
+            if let Err(error) = granted {
+                log::warn!(target: "freeport", "[-] tun: {error:#}");
+                return Err(anyhow!("TUN mode stays off: {error:#}"));
+            }
+        }
         let proxy_was = before.system_proxy;
         let proxy_now = settings.system_proxy;
         settings.save()?;
@@ -138,6 +151,22 @@ impl Session {
         self.retune_tun(&before);
         self.share_lan().await;
         Ok(started)
+    }
+
+    /// Asks for TUN's administrator rights at launch when TUN mode was left
+    /// on, off the main thread, so the first connection does not stop for it.
+    pub fn authorize_tun_at_launch(&self) {
+        let settings = self.settings();
+        if !settings.tun || !tun::is_available() {
+            return;
+        }
+        let tun = self.tun.clone();
+        let scope = tun_scope(&settings);
+        std::thread::spawn(move || {
+            if let Err(error) = tun.authorize(settings.socks_port, &scope) {
+                log::warn!(target: "freeport", "[-] tun: {error:#}; it will be asked for again on connecting");
+            }
+        });
     }
 
     /// Follows a change of the TUN switches while connected: on, off, or a

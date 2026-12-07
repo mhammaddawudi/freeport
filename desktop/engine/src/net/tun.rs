@@ -149,6 +149,30 @@ impl Tun {
         self.start_locked(socks_port, scope)
     }
 
+    /// Asks for administrator rights now and leaves the watchdog waiting,
+    /// without starting the interface: called when TUN mode is switched on
+    /// and when Freeport starts with it on, so the prompt never interrupts
+    /// a connection. Does nothing when a watchdog already runs.
+    pub fn authorize(&self, socks_port: u16, scope: &Scope) -> Result<()> {
+        let _turn = self.busy.lock();
+        let (dir, binary, config_path) = prepare(socks_port, scope)?;
+        let files = Files::in_dir(&dir);
+        if helper_alive(&files) {
+            return Ok(());
+        }
+        for file in [&files.reload, &files.helper, &files.quit, &files.pid] {
+            let _ = fs::remove_file(file);
+        }
+        // A stop file at launch tells the watchdog to wait instead of starting sing-box.
+        fs::write(&files.stop, b"").context("could not prepare the TUN helper")?;
+        elevate(&dir, &binary, &config_path, &files)?;
+        if !wait_until(|| helper_alive(&files), 40) {
+            bail!("the TUN helper did not start (was the password prompt cancelled?)");
+        }
+        log::info!(target: "freeport", "[+] tun: administrator rights given; TUN mode starts with the next connection");
+        Ok(())
+    }
+
     fn start_locked(&self, socks_port: u16, scope: &Scope) -> Result<()> {
         let was = self.is_running();
         let (dir, binary, config_path) = prepare(socks_port, scope)?;
@@ -234,6 +258,17 @@ fn kick(files: &Files) -> Result<()> {
     }
     let dir = files.pid.parent().unwrap_or(Path::new("."));
     wait_for_pid(dir, 20)
+}
+
+/// Waits up to `tries` × 200ms for `done`.
+fn wait_until(done: impl Fn() -> bool, tries: u32) -> bool {
+    for _ in 0..tries {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    done()
 }
 
 /// Waits up to `tries` × 200ms for the watchdog to take `file` away.
@@ -351,7 +386,7 @@ fn elevate(dir: &Path, binary: &Path, config: &Path, files: &Files) -> Result<()
          run() { \"$1\" run -c \"$2\" >\"$5\" 2>&1 & P=$!; echo $P >\"$4\"; }\n\
          halt() { if [ -n \"$P\" ]; then kill $P 2>/dev/null; sleep 1; kill -9 $P 2>/dev/null; fi; P=; rm -f \"$4\"; }\n\
          echo $$ >\"$8\"\n\
-         run \"$@\"\n\
+         if [ -f \"$3\" ]; then rm -f \"$3\"; else run \"$@\"; fi\n\
          while kill -0 \"$6\" 2>/dev/null && [ ! -f \"$9\" ]; do\n\
            if [ -f \"$7\" ]; then halt; rm -f \"$7\" \"$3\"; run \"$@\"; fi\n\
            if [ -f \"$3\" ]; then halt; rm -f \"$3\"; fi\n\
@@ -399,7 +434,7 @@ fn elevate(dir: &Path, binary: &Path, config: &Path, files: &Files) -> Result<()
          function Run { $q = Start-Process -FilePath $sb -ArgumentList @('run','-c',('\"' + $cfg + '\"')) -WindowStyle Hidden -PassThru -RedirectStandardError $log; Set-Content -Path $pidfile -Value $q.Id; $q }\r\n\
          function Halt { if ($script:p) { Stop-Process -Id $script:p.Id -Force -ErrorAction SilentlyContinue; $script:p.WaitForExit(5000) | Out-Null }; $script:p = $null; Remove-Item -Path $pidfile -ErrorAction SilentlyContinue }\r\n\
          Set-Content -Path $helper -Value $PID\r\n\
-         $script:p = Run\r\n\
+         if (Test-Path $stop) { Remove-Item -Path $stop -ErrorAction SilentlyContinue } else { $script:p = Run }\r\n\
          while ((Get-Process -Id $app -ErrorAction SilentlyContinue) -and -not (Test-Path $quit)) {\r\n\
            if (Test-Path $reload) { Halt; Remove-Item -Path $reload, $stop -ErrorAction SilentlyContinue; $script:p = Run }\r\n\
            if (Test-Path $stop) { Halt; Remove-Item -Path $stop -ErrorAction SilentlyContinue }\r\n\

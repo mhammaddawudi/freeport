@@ -67,63 +67,13 @@ const Portal = (() => {
     const cx = width / 2;
     const cy = height / 2;
     const ring = (Math.min(width, height) / 2) * 0.58 * v.grow * v.press * (v.busy > 0.5 ? 1 + 0.02 * pulse : 1);
-    const stroke = 7;
+    const stroke = 3;
     const lit = Math.max(v.glow, v.busy);
     const aurora = [p.violet, p.aqua, p.mint, p.violet];
     const turn = spin * Math.PI * 2;
 
-    // Halo.
-    const halo = g.createRadialGradient(cx, cy, 0, cx, cy, ring * 1.75);
-    halo.addColorStop(0, rgba(core, 0.1 + 0.22 * lit));
-    halo.addColorStop(1, rgba(core, 0));
-    g.fillStyle = halo;
-    g.fillRect(0, 0, width, height);
-
-    // Light waves once connected.
-    if (v.glow > 0.01 && !LITE) {
-      for (let i = 0; i < 3; i++) {
-        const t = (ripple + i / 3) % 1;
-        g.globalAlpha = (1 - t) * 0.45 * v.glow;
-        g.strokeStyle = sweepGradient(g, cx, cy, aurora, turn);
-        g.lineWidth = 2 * (1 - t) + 0.5;
-        g.beginPath();
-        g.arc(cx, cy, ring * (1 + 0.62 * t), 0, Math.PI * 2);
-        g.stroke();
-      }
-      g.globalAlpha = 1;
-    }
-
-    // Gyroscope rings, each with a satellite at its lit end.
+    // Minimal: no halo, waves or orbiting rings; the state shows in colour.
     const busyColours = [rgba(rim, 1), rgba(core, 1), rgba(rim, 1)];
-    GYROS.forEach((gyro, index) => {
-      const r = ring * gyro.reach;
-      g.strokeStyle = rgba(hexToRgb(p.ink), 0.05 + 0.02 * index);
-      g.lineWidth = 1;
-      g.beginPath();
-      g.arc(cx, cy, r, 0, Math.PI * 2);
-      g.stroke();
-      const angle = gyro.offset + spin * 360 * gyro.turns;
-      g.globalAlpha = 0.3 + 0.6 * lit;
-      g.strokeStyle = sweepGradient(g, cx, cy, v.busy > v.glow ? busyColours : aurora, (angle * Math.PI) / 180);
-      g.lineWidth = 2.2;
-      g.lineCap = "round";
-      arcPath(g, cx, cy, r, angle, gyro.sweep);
-      g.stroke();
-      g.globalAlpha = 1;
-      const head = ((angle + gyro.sweep) * Math.PI) / 180;
-      const hx = cx + r * Math.cos(head);
-      const hy = cy + r * Math.sin(head);
-      const dot = hexToRgb([p.violet, p.aqua, p.mint][index]);
-      const glow = g.createRadialGradient(hx, hy, 0, hx, hy, 9);
-      glow.addColorStop(0, rgba(dot, 0.7 * (0.4 + 0.6 * lit)));
-      glow.addColorStop(1, rgba(dot, 0));
-      g.fillStyle = glow;
-      g.fillRect(hx - 9, hy - 9, 18, 18);
-      g.fillStyle = rgba(dot, 0.5 + 0.5 * lit);
-      g.beginPath();
-      g.arc(hx, hy, 2.4, 0, Math.PI * 2);
-      g.fill();
-    });
 
     // The core ring: a track, the aurora when connected, progress while busy.
     g.strokeStyle = rgba(hexToRgb(p.ink), 0.1);
@@ -132,20 +82,14 @@ const Portal = (() => {
     g.arc(cx, cy, ring, 0, Math.PI * 2);
     g.stroke();
     if (v.glow > 0.01) {
-      g.strokeStyle = sweepGradient(g, cx, cy, aurora, turn);
-      g.globalAlpha = 0.16 * v.glow;
-      g.lineWidth = stroke * 3.2;
-      g.beginPath();
-      g.arc(cx, cy, ring, 0, Math.PI * 2);
-      g.stroke();
-      g.globalAlpha = 1;
+      g.strokeStyle = p.mint;
       g.lineWidth = stroke;
       arcPath(g, cx, cy, ring, -90, 360 * v.glow);
       g.stroke();
     }
     if (v.busy > 0.01) {
       g.globalAlpha = v.busy;
-      g.strokeStyle = sweepGradient(g, cx, cy, busyColours, -Math.PI / 2);
+      g.strokeStyle = rgba(core, 1);
       g.lineWidth = stroke;
       arcPath(g, cx, cy, ring, -90, 360 * v.progress);
       g.stroke();
@@ -153,51 +97,31 @@ const Portal = (() => {
         const head = ((-90 + 360 * v.progress) * Math.PI) / 180;
         const hx = cx + ring * Math.cos(head);
         const hy = cy + ring * Math.sin(head);
-        const size = stroke * (2.4 + 0.6 * pulse);
-        const glow = g.createRadialGradient(hx, hy, 0, hx, hy, size);
-        glow.addColorStop(0, rgba(core, 0.6));
-        glow.addColorStop(1, rgba(core, 0));
-        g.fillStyle = glow;
-        g.fillRect(hx - size, hy - size, size * 2, size * 2);
-        g.fillStyle = "rgba(255,255,255,0.9)";
+        g.fillStyle = rgba(core, 1);
         g.beginPath();
-        g.arc(hx, hy, stroke * 0.42, 0, Math.PI * 2);
+        g.arc(hx, hy, stroke * 1.2, 0, Math.PI * 2);
         g.fill();
       }
       g.globalAlpha = 1;
     }
 
     // The glass core.
-    const disc = ring - stroke * 1.5;
-    const glass = g.createRadialGradient(cx - disc * 0.3, cy - disc * 0.45, 0, cx - disc * 0.3, cy - disc * 0.45, disc * 1.6);
-    glass.addColorStop(0, p.raised);
-    glass.addColorStop(1, p.void);
-    g.fillStyle = glass;
+    const disc = ring - stroke * 3;
+    // Flat; connected, it fills solid green with the mark cut out of it.
+    g.fillStyle = p.raised;
     g.beginPath();
     g.arc(cx, cy, disc, 0, Math.PI * 2);
     g.fill();
-    const pool = g.createRadialGradient(cx, cy + disc * 0.35, 0, cx, cy + disc * 0.35, disc);
-    pool.addColorStop(0, rgba(core, 0.05 + 0.16 * lit));
-    pool.addColorStop(1, rgba(core, 0));
-    g.fillStyle = pool;
+    g.globalAlpha = v.glow;
+    g.fillStyle = p.mint;
     g.fill();
-    const edge = g.createLinearGradient(0, cy - disc, 0, cy + disc * 0.4);
-    edge.addColorStop(0, `rgba(255,255,255,${p.glassEdge})`);
-    edge.addColorStop(1, "rgba(255,255,255,0)");
-    g.strokeStyle = edge;
-    g.lineWidth = 1.2;
-    g.stroke();
+    g.globalAlpha = 1;
 
     // The power mark.
-    const mark = ring * 0.36;
-    const start = mix(rgbHex(core), p.violet, v.glow);
-    const end = mix(rgbHex(core), p.mint, v.glow);
-    const brush = g.createLinearGradient(cx - mark, cy - mark, cx + mark, cy + mark);
-    brush.addColorStop(0, rgba(start, 1));
-    brush.addColorStop(1, rgba(end, 1));
-    g.globalAlpha = 0.6 + 0.4 * lit;
-    g.strokeStyle = brush;
-    g.lineWidth = stroke * 0.85;
+    const mark = ring * 0.32;
+    const idle = v.busy > 0.01 ? rgbHex(core) : p.ink;
+    g.strokeStyle = rgba(mix(idle, p.void, v.glow), 1);
+    g.lineWidth = 6;
     g.lineCap = "round";
     arcPath(g, cx, cy + mark * 0.12, mark, 300, 300);
     g.stroke();

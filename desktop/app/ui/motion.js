@@ -4,13 +4,13 @@
 
 const PALETTES = {
   dark: {
-    void: "#04040B", ink: "#F4F4FF", faint: "#60607F", raised: "#16162B",
-    violet: "#8B5CFF", indigo: "#4F7CFF", aqua: "#22D3EE", mint: "#2EF2A0", flare: "#FF4FD8",
+    void: "#0E0D0C", ink: "#F3EDE2", faint: "#6F685E", raised: "#23211E",
+    violet: "#D9C7A6", indigo: "#A89276", aqua: "#C9B48A", mint: "#4FCB86", flare: "#E9C987",
     nebula: 1, starAlpha: 1, glassEdge: 0.22,
   },
   light: {
-    void: "#F3F2FA", ink: "#14122A", faint: "#8D8BA6", raised: "#FFFFFF",
-    violet: "#6D3CF5", indigo: "#3B5BDB", aqua: "#0891B2", mint: "#07A36A", flare: "#C026D3",
+    void: "#F4EFE6", ink: "#1C1A17", faint: "#9A9183", raised: "#FFFDF9",
+    violet: "#6E5530", indigo: "#5A4A36", aqua: "#8C6A2E", mint: "#1E9457", flare: "#9C7425",
     nebula: 0.6, starAlpha: 0.55, glassEdge: 0.6,
   },
 };
@@ -185,3 +185,6 @@ function mixHex(a, b, t) {
   const rgb = mix(a, b, t);
   return "#" + rgb.map((n) => n.toString(16).padStart(2, "0")).join("");
 }
+
+// The animated sky is gone (the look is minimal now); callers keep their hooks.
+const WarpField = { repaint() {}, setMood() {}, setFocus() {} };

@@ -285,6 +285,7 @@ fn main() {
             build_tray(app.handle())?;
             fit_window(app.handle());
             watch_status(app.handle(), session.clone());
+            session.authorize_tun_at_launch();
             Ok(())
         })
         .on_window_event(|window, event| {
