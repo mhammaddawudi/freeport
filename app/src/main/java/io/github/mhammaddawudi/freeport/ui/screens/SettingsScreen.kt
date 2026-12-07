@@ -136,7 +136,50 @@ fun SettingsScreen(
             }
         }
 
+        // ---- VPN, or only a local proxy ---------------------------------------
+        SectionLabel(stringResource(R.string.section_connection_mode))
+        GlassCard(Modifier.fillMaxWidth(), contentPadding = cardPadding) {
+            Spacer(Modifier.height(6.dp))
+            SegmentedPicker(
+                options = listOf(false, true),
+                selected = settings.proxyOnly,
+                label = { proxy -> stringResource(if (proxy) R.string.mode_proxy else R.string.mode_vpn) },
+                onSelect = { proxy -> onUpdateSettings { it.copy(proxyOnly = proxy) } },
+                accent = WarpColors.Control,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                stringResource(if (settings.proxyOnly) R.string.mode_proxy_desc else R.string.mode_vpn_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = WarpColors.InkMuted,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+            AnimatedVisibility(visible = settings.proxyOnly) {
+                Column {
+                    RowDivider(Modifier.padding(vertical = 8.dp))
+                    InfoRow(
+                        title = stringResource(R.string.mode_proxy_socks),
+                        value = "127.0.0.1:${settings.socksPort}",
+                        mono = true,
+                    )
+                    SwitchRow(
+                        title = stringResource(R.string.advanced_http_proxy),
+                        checked = settings.httpProxyEnabled,
+                        onCheckedChange = { on -> onUpdateSettings { it.copy(httpProxyEnabled = on) } },
+                    )
+                    AnimatedVisibility(visible = settings.httpProxyEnabled) {
+                        InfoRow(
+                            title = stringResource(R.string.mode_proxy_http),
+                            value = "127.0.0.1:${settings.httpProxyPort}",
+                            mono = true,
+                        )
+                    }
+                }
+            }
+        }
+
         // ---- what gets routed ------------------------------------------------
+        if (!settings.proxyOnly) {
         SectionLabel(stringResource(R.string.section_routing))
         GlassCard(Modifier.fillMaxWidth(), contentPadding = cardPadding) {
             Spacer(Modifier.height(6.dp))
@@ -157,8 +200,23 @@ fun SettingsScreen(
             AnimatedVisibility(visible = settings.tunnelMode == TunnelMode.SelectedApps) {
                 Column {
                     RowDivider(Modifier.padding(vertical = 8.dp))
+                    SegmentedPicker(
+                        options = listOf(false, true),
+                        selected = settings.excludeApps,
+                        label = { exclude -> stringResource(if (exclude) R.string.routing_apps_except else R.string.routing_apps_only) },
+                        onSelect = { exclude -> onUpdateSettings { it.copy(excludeApps = exclude) } },
+                        accent = WarpColors.Control,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        stringResource(if (settings.excludeApps) R.string.routing_apps_except_desc else R.string.routing_apps_only_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WarpColors.InkMuted,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                    RowDivider(Modifier.padding(vertical = 8.dp))
                     InfoRow(
-                        title = stringResource(R.string.routing_apps_title),
+                        title = stringResource(if (settings.excludeApps) R.string.routing_apps_excluded_title else R.string.routing_apps_title),
                         value = settings.tunneledApps.size.let { count ->
                             if (count == 0) {
                                 stringResource(R.string.routing_apps_none)
@@ -167,11 +225,13 @@ fun SettingsScreen(
                             }
                         },
                         glyph = GlyphKind.Stack,
-                        valueColor = if (settings.tunneledApps.isEmpty()) WarpColors.Amber else WarpColors.InkMuted,
+                        valueColor = if (settings.tunneledApps.isEmpty() && !settings.excludeApps) WarpColors.Amber else WarpColors.InkMuted,
                         onClick = onOpenAppPicker,
                     )
                 }
             }
+        }
+
         }
 
         // ---- how the tunnel behaves -----------------------------------------

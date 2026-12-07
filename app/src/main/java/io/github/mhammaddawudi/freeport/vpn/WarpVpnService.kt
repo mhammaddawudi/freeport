@@ -45,7 +45,7 @@ import java.net.InetAddress
 class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
 
     private val app: WarpApp get() = application as WarpApp
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + io.github.mhammaddawudi.freeport.core.CrashGuard.handler("vpn service"))
     private var watcher: Job? = null
     private val tunLock = Any()
     private var tun: ParcelFileDescriptor? = null
@@ -127,6 +127,11 @@ class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
     }
 
     override fun onTunnelUp(settings: WarpSettings, mappedDns: Boolean, packet: PacketPath?): TunMode {
+        if (settings.proxyOnly) {
+            // No interface at all: whichever VPN app is on stays on.
+            CoreLog.info("[*] proxy only: device traffic is left alone, apps reach the tunnel at SOCKS5 127.0.0.1:${settings.socksPort}")
+            return TunMode.ProxyOnly
+        }
         if (packet != null && CoreProvider.isNative && attachPacketTun(settings, packet)) {
             return TunMode.FullDevice
         }
@@ -270,7 +275,7 @@ class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
                 runCatching { builder.addDisallowedApplication(packageName) }
                     .onFailure { CoreLog.warn("[-] could not exclude this app from the tunnel: ${it.message}") }
 
-            TunnelMode.SelectedApps -> {
+            TunnelMode.SelectedApps -> if (settings.excludeApps) excludePicked(builder, settings) else {
                 var routed = 0
                 settings.tunneledApps.forEach { name ->
                     if (name == packageName) return@forEach
@@ -286,6 +291,20 @@ class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
                 }
             }
         }
+    }
+
+    /** Everything but the picked apps, and this app itself, goes through the tunnel. */
+    private fun excludePicked(builder: Builder, settings: WarpSettings) {
+        runCatching { builder.addDisallowedApplication(packageName) }
+            .onFailure { CoreLog.warn("[-] could not exclude this app from the tunnel: ${it.message}") }
+        var kept = 0
+        settings.tunneledApps.forEach { name ->
+            if (name == packageName) return@forEach
+            runCatching { builder.addDisallowedApplication(name) }
+                .onSuccess { kept++ }
+                .onFailure { CoreLog.warn("[-] skipping ${name}: ${it.message}") }
+        }
+        CoreLog.info("[*] routing every app through the tunnel except ${kept} picked")
     }
 
     /**

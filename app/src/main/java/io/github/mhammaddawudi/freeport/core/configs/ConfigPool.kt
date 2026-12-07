@@ -47,6 +47,16 @@ class ConfigPool(
             .map { it.link }
     }
 
+    /** What the V2Ray tab shows of the pool on [network], in [candidates] order, named, never the links. */
+    @Synchronized
+    fun listing(network: String): List<PublicNames.Listed> {
+        val now = clock()
+        return entries
+            .filter { now - it.at < TTL_MS && now - (failures["$network|${it.link.key}"] ?: 0) > FAILED_FOR_MS }
+            .sortedWith(compareByDescending<Entry> { it.kbps }.thenBy { it.delayMs })
+            .mapIndexed { index, entry -> PublicNames.Listed(PublicNames.of(index, entry.link), entry.delayMs, entry.kbps) }
+    }
+
     /** The quickest pooled config's round trip on [network]; null when none is pooled. */
     @Synchronized
     fun bestDelay(network: String): Long? {
@@ -126,7 +136,7 @@ class ConfigPool(
 
             val healthy = mutableListOf<ConfigTester.Healthy>()
             val tried = mutableListOf<ShareLink>()
-            for (batch in open.chunked(BATCH)) {
+            for (batch in open.chunked(tester.batchSize)) {
                 if (healthy.size >= want.healthy || clock() > deadline - want.speedReserveMs) break
                 healthy += tester.probe(batch)
                 tried += batch
@@ -196,7 +206,6 @@ class ConfigPool(
         const val FAILED_FOR_MS = 30 * 60_000L
         const val MIN_HEALTHY = 3
         private const val KNOCK_MAX = 4_000
-        private const val BATCH = 80
         private const val KNOCK_BUDGET_MS = 20_000L
 
         /** A download this quick carries reels without stalling. */

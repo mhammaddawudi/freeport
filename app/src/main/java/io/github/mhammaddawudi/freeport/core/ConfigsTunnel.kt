@@ -29,7 +29,7 @@ class ConfigsTunnel(
 
     private val folder = File(context.filesDir, "configs")
     private val xray = Xray(File(context.applicationInfo.nativeLibraryDir, "libxray.so"), folder)
-    private val tester = ConfigTester(xray, log)
+    private val tester = ConfigTester(xray, log, lowEnd = CrashGuard.isLowEnd(context))
     private val feed = ConfigFeed(folder, log, board = board)
     private val pool = ConfigPool(folder, feed, tester, log)
 
@@ -58,28 +58,37 @@ class ConfigsTunnel(
         // A config that dropped soon after it was chosen is not tried first again.
         current?.takeIf { started - openedAt < QUICK_DROP_MS }?.let { pool.markFailed(network, it) }
 
-        if (pool.isStale(network)) {
-            log.info("[*] configs: building the pool for this network")
-            val helpers = mutableListOf<AutoCloseable>()
-            try {
-                pool.refresh(network, timeoutMs - TRY_RESERVE_MS, via = { routesToGitHub(network, helpers) })
-            } finally {
-                helpers.forEach { runCatching { it.close() } }
-            }
+        // An old pool still mostly works and answers in seconds: it is tried
+        // first, and rebuilt only when it is too thin or nothing in it carried.
+        if (pool.candidates(network).size < ConfigPool.MIN_HEALTHY) rebuild(network, timeoutMs)
+        if (tryPool(network, socksPort, started, timeoutMs)) return@withContext null
+        if (pool.isStale(network) && System.currentTimeMillis() - started < timeoutMs / 2) {
+            rebuild(network, timeoutMs - (System.currentTimeMillis() - started))
+            if (tryPool(network, socksPort, started, timeoutMs)) return@withContext null
         }
-        // The quickest config that carries video now; a slower one that
-        // works is kept in hand in case nothing better turns up.
+        "no working config on this network"
+    }
+
+    private suspend fun rebuild(network: String, budgetMs: Long) {
+        log.info("[*] configs: building the pool for this network")
+        val helpers = mutableListOf<AutoCloseable>()
+        try {
+            pool.refresh(network, budgetMs - TRY_RESERVE_MS, via = { routesToGitHub(network, helpers) })
+        } finally {
+            helpers.forEach { runCatching { it.close() } }
+        }
+    }
+
+    /** True once a pooled config carries; the quickest that carries video wins. */
+    private suspend fun tryPool(network: String, socksPort: Int, started: Long, timeoutMs: Long): Boolean {
+        // A slower one that works is kept in hand in case nothing better turns up.
         var fallback: Pair<ShareLink, Long>? = null
         for (link in pool.candidates(network).take(MAX_TRIES)) {
             if (System.currentTimeMillis() - started > timeoutMs - TRY_RESERVE_MS / 2) break
             val kbps = tryLink(link, socksPort)
             when {
                 kbps == null -> pool.markFailed(network, link)
-                kbps >= GOOD_KBPS -> {
-                    current = link
-                    openedAt = System.currentTimeMillis()
-                    return@withContext null
-                }
+                kbps >= GOOD_KBPS -> return chose(network, link)
                 else -> {
                     log.info("[*] configs: ${link.label} carries only $kbps KB/s, looking for a quicker one")
                     close()
@@ -87,14 +96,15 @@ class ConfigsTunnel(
                 }
             }
         }
-        fallback?.let { (link, _) ->
-            if (tryLink(link, socksPort) != null) {
-                current = link
-                openedAt = System.currentTimeMillis()
-                return@withContext null
-            }
-        }
-        "no working config on this network"
+        val (link, _) = fallback ?: return false
+        return tryLink(link, socksPort) != null && chose(network, link)
+    }
+
+    private fun chose(network: String, link: ShareLink): Boolean {
+        current = link
+        io.github.mhammaddawudi.freeport.core.subs.ActiveConfig.set(publicName(network, link))
+        openedAt = System.currentTimeMillis()
+        return true
     }
 
     /**
@@ -138,7 +148,18 @@ class ConfigsTunnel(
         }
     }
 
-    override val isReady: Boolean get() = !pool.isStale(NetworkKey.current(context))
+    /** The pool as the V2Ray tab lists it: names, round trips and speeds, no links. */
+    fun listing(): List<io.github.mhammaddawudi.freeport.core.configs.PublicNames.Listed> =
+        pool.listing(NetworkKey.current(context))
+
+    private fun publicName(network: String, link: ShareLink): String =
+        io.github.mhammaddawudi.freeport.core.configs.PublicNames.of(
+            pool.candidates(network).indexOfFirst { it.key == link.key }.coerceAtLeast(0),
+            link,
+        )
+
+    /** Something pooled to try on this network, however old; [open] rebuilds what has gone stale. */
+    override val isReady: Boolean get() = pool.candidates(NetworkKey.current(context)).isNotEmpty()
 
     override fun lastRttMs(): Long? = pool.bestDelay(NetworkKey.current(context))
 
@@ -165,6 +186,7 @@ class ConfigsTunnel(
     }
 
     override fun close() {
+        io.github.mhammaddawudi.freeport.core.subs.ActiveConfig.set(null)
         running?.close()
         running = null
     }

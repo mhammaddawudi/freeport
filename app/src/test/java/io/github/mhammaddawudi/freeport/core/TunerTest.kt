@@ -80,4 +80,20 @@ class TunerTest {
         assertEquals(split, tuner.recipeFor("h", Protocol.MasqueH2, NoizeProfile.Firewall))
         assertEquals("firewall+frag", split.id)
     }
+
+    @Test
+    fun `recent speed forgets what was measured hours ago`() {
+        tuner.record("w", Protocol.WireGuard, Recipe(NoizeProfile.Amnezia), 2_400)
+        assertEquals(2_400L, tuner.recentSpeedOf("w", Protocol.WireGuard))
+        now += Tuner.RECENT_MS + 1
+        assertNull(tuner.recentSpeedOf("w", Protocol.WireGuard))
+        assertEquals(2_400L, tuner.speedOf("w", Protocol.WireGuard))
+    }
+
+    @Test
+    fun `a throttled session pulls the recent speed down`() {
+        tuner.record("w", Protocol.WireGuard, Recipe(NoizeProfile.Amnezia), 2_400)
+        tuner.record("w", Protocol.WireGuard, Recipe(NoizeProfile.Amnezia), 100)
+        assertEquals(1_250L, tuner.recentSpeedOf("w", Protocol.WireGuard))
+    }
 }

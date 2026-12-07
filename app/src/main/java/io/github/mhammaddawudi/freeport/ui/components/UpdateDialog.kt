@@ -117,8 +117,8 @@ private fun Card(info: AppUpdate, stage: UpdateUi, onDownload: () -> Unit, onLat
             .fillMaxWidth()
             .shadow(32.dp, shape, ambientColor = WarpColors.Shadow, spotColor = WarpColors.Shadow)
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(WarpColors.SheetTop, WarpColors.SurfaceRaised)))
-            .border(1.dp, Brush.verticalGradient(listOf(WarpColors.Ink.copy(alpha = 0.22f), WarpColors.Ink.copy(alpha = 0.05f))), shape)
+            .background(WarpColors.SurfaceRaised)
+            .border(1.dp, WarpColors.Hairline, shape)
             .semantics {
                 paneTitle = title
                 liveRegion = LiveRegionMode.Polite
@@ -192,7 +192,7 @@ private fun Status(info: AppUpdate, stage: UpdateUi) {
                         .fillMaxWidth(progress.coerceIn(0.02f, 1f))
                         .height(6.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(Brush.horizontalGradient(listOf(WarpColors.Mint.copy(alpha = 0.7f), WarpColors.Mint))),
+                        .background(WarpColors.Mint),
                 )
             }
             if (info.apkBytes > 0) {

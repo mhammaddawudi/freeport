@@ -94,6 +94,19 @@ enum class Protocol(
         defaultNoize = "",
     ),
 
+    /**
+     * The user's own configs: from their subscriptions, pasted or typed in,
+     * carried by Xray. Chosen on the Configs tab, not in the protocol list.
+     */
+    Mine(
+        id = "mine",
+        displayName = "My configs",
+        transport = "xray",
+        coreArguments = emptyList(),
+        defaultPort = 0,
+        defaultNoize = "",
+    ),
+
     /** Psiphon's own network, outside Cloudflare: free, no cap, picks its own servers. */
     Psiphon(
         id = "psiphon",
@@ -115,7 +128,10 @@ enum class Protocol(
     );
 
     /** A whole tunnel of its own, outside Cloudflare, with no edge to scan or tune. */
-    val isDirect: Boolean get() = this == Psiphon || this == Tor || this == Configs
+    val isDirect: Boolean get() = this == Psiphon || this == Tor || this == Configs || this == Mine
+
+    /** One of the V2Ray tab's: the user's own configs or the public pool, never Home's. */
+    val isV2Ray: Boolean get() = this == Configs || this == Mine
 
     /** True when the transport rides TCP, which is what the fragment options need. */
     val isTcp: Boolean get() = this == MasqueH2
@@ -125,7 +141,7 @@ enum class Protocol(
         get() = when (this) {
             Auto, MasqueH3, MasqueH2 -> NoizeProfile.masqueProfiles
             WireGuard, Gool -> NoizeProfile.wireguardProfiles
-            Psiphon, Tor, Configs -> emptyList()
+            Psiphon, Tor, Configs, Mine -> emptyList()
         }
 
     /** Plain WireGuard: slow to reach full speed, then the fastest. Automatic gives it time. */

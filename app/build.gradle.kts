@@ -13,6 +13,11 @@ val keystoreProperties = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
+/** The ABIs this build packs: the two phone ones unless -Pabis=… names others. */
+val apkAbis: List<String> = (project.findProperty("abis") as String?)
+    ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+    ?: listOf("arm64-v8a", "armeabi-v7a")
+
 android {
     // Unit tests run on the JVM, where android.util.Log only exists as a stub;
     // the engine logs through it, so it answers with defaults there.
@@ -24,13 +29,16 @@ android {
     buildToolsVersion = "34.0.0"
 
     defaultConfig {
-        // Phones only: x86_64 is for emulators and would add ~27 MB to the universal apk.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        // Phones by default: x86_64 would add ~27 MB to the universal apk.
+        // Intel ChromeOS/FydeOS machines get their own build with
+        // -Pabis=x86_64; on the ARM apk they run every native library
+        // through a translator, which keeps the CPU busy and the tunnel slow.
+        ndk { abiFilters += apkAbis }
         applicationId = "io.github.mhammaddawudi.freeport"
         minSdk = 26
         targetSdk = 34
-        versionCode = 23
-        versionName = "3.2.21"
+        versionCode = 25
+        versionName = "3.3.0"
         // Where edges measured by people on the same operator are shared
         // (server/edge-board). Empty turns sharing off; each phone still
         // learns its own fast edges per operator.
@@ -44,10 +52,11 @@ android {
     // installed over any other.
     splits {
         abi {
-            isEnable = true
+            // One ABI (-Pabis=x86_64) is a single apk; AGP refuses a split of one next to the ndk filter.
+            isEnable = apkAbis.size > 1
             reset()
-            include("arm64-v8a", "armeabi-v7a")
-            isUniversalApk = true
+            include(*apkAbis.toTypedArray())
+            isUniversalApk = apkAbis.size > 1
         }
     }
 
@@ -139,9 +148,13 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
+    // Frosted glass under the fixed top bar (blur on Android 12+, a tinted scrim before).
+    implementation("dev.chrisbanes.haze:haze:1.1.1")
 
-    // QR codes for the iPhone export. Encoder only, no camera code.
+    // QR codes: drawn for the iPhone export and for sharing configs, and
+    // scanned with the camera to import them.
     implementation(libs.zxing.core)
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0") { isTransitive = false }
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 

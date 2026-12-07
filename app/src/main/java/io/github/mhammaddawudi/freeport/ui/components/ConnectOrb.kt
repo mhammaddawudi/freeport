@@ -140,21 +140,16 @@ fun ConnectOrb(
     }
 
     val discTop = WarpColors.SurfaceRaised
+    // The mark on a connected (green) disc.
     val discBottom = WarpColors.Void
     val dialIdle = WarpColors.Ink
     val dark = WarpColors.IsDark
-    val aurora = Aurora.colors()
-    val focus = LocalFieldFocus.current
-    DisposableEffect(focus) { onDispose { focus.centre = null } }
+    val aurora = listOf(WarpColors.Mint)
 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
                 .size(diameter)
-                .onGloballyPositioned { box ->
-                    val at = box.positionInRoot()
-                    focus.centre = Offset(at.x + box.size.width / 2f, at.y + box.size.height / 2f)
-                }
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
@@ -192,11 +187,8 @@ fun ConnectOrb(
         Spacer(Modifier.height(2.dp))
         Text(
             text = label.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                brush = if (connected) Brush.horizontalGradient(aurora) else null,
-                letterSpacing = 3.sp,
-            ),
-            color = if (connected) Color.Unspecified else WarpColors.InkMuted,
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 3.sp),
+            color = if (connected) WarpColors.Mint else WarpColors.InkMuted,
         )
     }
 }

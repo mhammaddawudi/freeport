@@ -18,10 +18,18 @@ interface EndpointCache {
     fun remember(key: String, endpoint: Endpoint)
     fun forget(key: String)
 
-    /** For automatic: which protocol it chose last, and on which edge. */
-    fun recallAuto(): Pair<Protocol, Endpoint>?
-    fun rememberAuto(protocol: Protocol, endpoint: Endpoint)
-    fun forgetAuto()
+    /** What Automatic last carried with on [network]: the protocol and its edge. */
+    fun recallAuto(network: String): Pair<Protocol, Endpoint>?
+    fun rememberAuto(network: String, protocol: Protocol, endpoint: Endpoint)
+    fun forgetAuto(network: String)
+
+    /**
+     * The tunnel outside Cloudflare (V2Ray, Psiphon, Tor) that carried
+     * Automatic on [network] while WARP did not, if that was recent; null
+     * once WARP carries there again.
+     */
+    fun recallAutoFallback(network: String): Protocol? = null
+    fun rememberAutoFallback(network: String, protocol: Protocol?) {}
 
     /** Every edge kept for [key], measured ones first and fastest first. See [EdgePool]. */
     fun pool(key: String): List<PooledEdge>
@@ -66,23 +74,41 @@ class PrefsEndpointCache(
         prefs.edit().remove(key).apply()
     }
 
-    override fun recallAuto(): Pair<Protocol, Endpoint>? {
-        val protocol = prefs.getString(KEY_AUTO_PROTOCOL, null)
+    override fun recallAuto(network: String): Pair<Protocol, Endpoint>? {
+        val protocol = prefs.getString("$KEY_AUTO_PROTOCOL.$network", null)
             ?.let { id -> Protocol.entries.firstOrNull { it.id == id } }
             ?: return null
-        val endpoint = recall(KEY_AUTO_ENDPOINT) ?: return null
+        val endpoint = recall("$KEY_AUTO_ENDPOINT.$network") ?: return null
         return protocol to endpoint
     }
 
-    override fun rememberAuto(protocol: Protocol, endpoint: Endpoint) {
+    override fun rememberAuto(network: String, protocol: Protocol, endpoint: Endpoint) {
         prefs.edit()
-            .putString(KEY_AUTO_PROTOCOL, protocol.id)
-            .putString(KEY_AUTO_ENDPOINT, encode(endpoint, clock()))
+            .putString("$KEY_AUTO_PROTOCOL.$network", protocol.id)
+            .putString("$KEY_AUTO_ENDPOINT.$network", encode(endpoint, clock()))
             .apply()
     }
 
-    override fun forgetAuto() {
-        prefs.edit().remove(KEY_AUTO_PROTOCOL).remove(KEY_AUTO_ENDPOINT).apply()
+    override fun forgetAuto(network: String) {
+        prefs.edit().remove("$KEY_AUTO_PROTOCOL.$network").remove("$KEY_AUTO_ENDPOINT.$network").apply()
+    }
+
+    override fun recallAutoFallback(network: String): Protocol? {
+        val saved = prefs.getString("$KEY_AUTO_FALLBACK.$network", null) ?: return null
+        val id = saved.substringBefore('|')
+        val at = saved.substringAfter('|', "").toLongOrNull() ?: return null
+        if (clock() - at > FALLBACK_TTL_MS) return null
+        return Protocol.entries.firstOrNull { it.id == id }
+    }
+
+    override fun rememberAutoFallback(network: String, protocol: Protocol?) {
+        val edit = prefs.edit()
+        if (protocol == null) {
+            edit.remove("$KEY_AUTO_FALLBACK.$network")
+        } else {
+            edit.putString("$KEY_AUTO_FALLBACK.$network", "${protocol.id}|${clock()}")
+        }
+        edit.apply()
     }
 
     @Synchronized
@@ -109,6 +135,10 @@ class PrefsEndpointCache(
         private const val FILE = "warp.endpoints"
         private const val KEY_AUTO_PROTOCOL = "auto.protocol"
         private const val KEY_AUTO_ENDPOINT = "auto.endpoint"
+        private const val KEY_AUTO_FALLBACK = "auto.fallback"
+
+        /** A network where WARP did not carry is tried with WARP first again after this long. */
+        private const val FALLBACK_TTL_MS = 12 * 60 * 60_000L
         private const val POOL_PREFIX = "pool."
         private const val STALL_PREFIX = "stall."
 
@@ -139,9 +169,9 @@ object NoEndpointCache : EndpointCache {
     override fun recall(key: String): Endpoint? = null
     override fun remember(key: String, endpoint: Endpoint) = Unit
     override fun forget(key: String) = Unit
-    override fun recallAuto(): Pair<Protocol, Endpoint>? = null
-    override fun rememberAuto(protocol: Protocol, endpoint: Endpoint) = Unit
-    override fun forgetAuto() = Unit
+    override fun recallAuto(network: String): Pair<Protocol, Endpoint>? = null
+    override fun rememberAuto(network: String, protocol: Protocol, endpoint: Endpoint) = Unit
+    override fun forgetAuto(network: String) = Unit
     override fun pool(key: String): List<PooledEdge> = emptyList()
     override fun addToPool(key: String, edges: List<SharedEdge>) = Unit
     override fun dropFromPool(key: String, socket: String) = Unit

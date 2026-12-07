@@ -39,6 +39,8 @@ import io.github.mhammaddawudi.freeport.data.WarpSettings
 import io.github.mhammaddawudi.freeport.data.AppLanguage
 import io.github.mhammaddawudi.freeport.data.NoizeProfile
 import io.github.mhammaddawudi.freeport.data.Protocol
+import io.github.mhammaddawudi.freeport.core.subs.SubsState
+import io.github.mhammaddawudi.freeport.core.subs.Subscriptions
 import io.github.mhammaddawudi.freeport.vpn.WarpVpnService
 
 /** Where the iPhone export is. */
@@ -86,6 +88,9 @@ class WarpViewModel(application: Application) : AndroidViewModel(application) {
      * VPN key, and nothing is carried.
      */
     val needsVpnPermission: Boolean = warp.tunBridge.isAvailable && CoreProvider.isNative
+
+    /** Proxy-only sessions never take the VPN slot, so they never ask for it. */
+    val needsVpnConsent: Boolean get() = needsVpnPermission && !warp.settings.current().proxyOnly
 
     private val _coreVersion = MutableStateFlow<String?>(null)
     val coreVersion: StateFlow<String?> = _coreVersion.asStateFlow()
@@ -261,21 +266,96 @@ class WarpViewModel(application: Application) : AndroidViewModel(application) {
 
     fun disconnect() = WarpVpnService.disconnect(getApplication<Application>())
 
+    /**
+     * Home's protocol list. While the V2Ray tab holds the connection only
+     * Home's choice is stored, so its session is not disturbed.
+     */
     fun selectProtocol(protocol: Protocol) {
         val before = settings.value
-        if (before.protocol == protocol) return
-        warp.settings.update {
-            it.copy(
-                protocol = protocol,
-                noize = if (it.noize in protocol.noizeProfiles) it.noize else NoizeProfile.fromWire(protocol.defaultNoize),
-            )
+        val homeOwns = !before.protocol.isV2Ray
+        if (before.homeProtocol == protocol && (!homeOwns || before.protocol == protocol)) return
+        warp.settings.update { current ->
+            val chosen = current.copy(homeProtocol = protocol)
+            if (homeOwns) chosen.running(protocol) else chosen
         }
-        if (state.value.isEngaged && state.value !is ConnectionState.Disconnecting) {
-            warp.engine.reconnect()
+        if (homeOwns && before.protocol != protocol) reconnectIfEngaged()
+    }
+
+    /** Makes [protocol] the one the engine runs; the caller connects or reconnects. */
+    fun setActiveProtocol(protocol: Protocol) {
+        if (settings.value.protocol != protocol) warp.settings.update { it.running(protocol) }
+    }
+
+    private fun WarpSettings.running(protocol: Protocol): WarpSettings = copy(
+        protocol = protocol,
+        noize = if (noize in protocol.noizeProfiles) noize else NoizeProfile.fromWire(protocol.defaultNoize),
+    )
+
+    fun updateSettings(transform: (WarpSettings) -> WarpSettings) = warp.settings.update(transform)
+
+    // ---- The Configs tab: the user's subscriptions and configs, and the public pool ----
+
+    val subs: StateFlow<SubsState> = warp.subscriptions.state
+
+    /** Adds a subscription address or share links, from the field or the clipboard. */
+    fun addConfigs(text: String) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val message = when (val added = warp.subscriptions.add(text)) {
+                is Subscriptions.Added.Subscription -> app.getString(R.string.subs_added_sub, added.name, added.count)
+                is Subscriptions.Added.Configs -> app.getString(R.string.subs_added_configs, added.count)
+                is Subscriptions.Added.Failed -> app.getString(R.string.subs_failed, added.reason)
+                Subscriptions.Added.Nothing -> app.getString(R.string.subs_nothing)
+            }
+            _messages.tryEmit(message)
         }
     }
 
-    fun updateSettings(transform: (WarpSettings) -> WarpSettings) = warp.settings.update(transform)
+    fun updateSubscription(id: String) {
+        viewModelScope.launch {
+            warp.subscriptions.update(id)?.let { reason ->
+                _messages.tryEmit(getApplication<Application>().getString(R.string.subs_failed, reason))
+            }
+        }
+    }
+
+    fun updateAllSubscriptions() {
+        viewModelScope.launch { warp.subscriptions.updateAll() }
+    }
+
+    fun removeSubscription(id: String) = warp.subscriptions.removeSubscription(id)
+
+    fun setSubscriptionAutoUpdate(id: String, enabled: Boolean) = warp.subscriptions.setAutoUpdate(id, enabled)
+
+    fun removeConfig(key: String) = warp.subscriptions.removeConfig(key)
+
+    fun removeFailedConfigs() = warp.subscriptions.removeFailed()
+
+    /** Pings every config, or measures their speed too. */
+    fun testConfigs(speed: Boolean) {
+        viewModelScope.launch { warp.subscriptions.test(speed = speed) }
+    }
+
+    /** The public pool on this network as the V2Ray tab shows it: names only, never the links. */
+    suspend fun publicConfigs(): List<io.github.mhammaddawudi.freeport.core.configs.PublicNames.Listed> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { warp.publicPool?.listing().orEmpty() }
+
+    fun testSubscription(id: String, speed: Boolean) {
+        val keys = subs.value.configs.filter { it.source == id }.map { it.key }
+        if (keys.isEmpty()) return
+        viewModelScope.launch { warp.subscriptions.test(keys, speed = speed) }
+    }
+
+    fun testConfig(key: String) {
+        viewModelScope.launch { warp.subscriptions.test(listOf(key), speed = true) }
+    }
+
+    /** Chooses [key] (null: the fastest) to carry the V2Ray tab's session; a running one moves to it. */
+    fun useConfig(key: String?) {
+        if (subs.value.selected == key) return
+        warp.subscriptions.select(key)
+        if (settings.value.protocol == Protocol.Mine) reconnectIfEngaged()
+    }
 
     /** Turns the foreign exit on or off; a live session picks it up at once. */
     fun setRegionUnlock(enabled: Boolean) {

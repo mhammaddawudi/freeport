@@ -9,16 +9,30 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Everything the user can change, in one immutable snapshot. */
 data class WarpSettings(
     val protocol: Protocol = Protocol.Auto,
+    /**
+     * What the Home tab's button connects with. [protocol] is what the engine
+     * runs; the V2Ray tab sets it to its own while it holds the connection,
+     * and Home's choice waits here untouched.
+     */
+    val homeProtocol: Protocol = Protocol.Auto,
     val language: AppLanguage = AppLanguage.English,
     val theme: ThemeMode = ThemeMode.Dark,
     /** Whole device, or only the apps in [tunneledApps]. */
     val tunnelMode: TunnelMode = TunnelMode.WholeDevice,
-    /** Package names to route, used only in [TunnelMode.SelectedApps]. */
+    /** Package names picked, used only in [TunnelMode.SelectedApps]. */
     val tunneledApps: Set<String> = emptySet(),
+    /** In [TunnelMode.SelectedApps]: true keeps the picked apps out of the tunnel instead of putting only them in. */
+    val excludeApps: Boolean = false,
     val scanMode: ScanMode = ScanMode.Smart,
     val noize: NoizeProfile = NoizeProfile.Firewall,
     /** Let each network's measured speeds choose the obfuscation profile. */
     val autoTune: Boolean = true,
+    /**
+     * Run the tunnel as local SOCKS5/HTTP proxies only, without taking the
+     * phone's VPN slot, so another VPN app (Rethink, a firewall) stays on
+     * and can send its traffic through Freeport's proxy.
+     */
+    val proxyOnly: Boolean = false,
     /** Offer the tunnel as SOCKS5 and HTTP proxies to devices on the same Wi-Fi. */
     val lanShare: Boolean = false,
     /** MASQUE packet size the tuner is trying; 0 keeps the core's own. Not saved. */
@@ -91,11 +105,13 @@ class SettingsRepository(context: Context) {
         val protocol = Protocol.fromId(prefs.getString(KEY_PROTOCOL, null))
         return WarpSettings(
             protocol = protocol,
+            homeProtocol = Protocol.fromId(prefs.getString(KEY_HOME_PROTOCOL, null) ?: protocol.takeIf { !it.isV2Ray }?.id),
             language = AppLanguage.fromTag(prefs.getString(KEY_LANGUAGE, null)),
             theme = ThemeMode.fromWire(prefs.getString(KEY_THEME, null)),
             tunnelMode = TunnelMode.fromWire(prefs.getString(KEY_TUNNEL_MODE, null)),
             // getStringSet hands back a live instance the docs forbid mutating.
             tunneledApps = prefs.getStringSet(KEY_TUNNELED_APPS, null)?.toSet() ?: emptySet(),
+            excludeApps = prefs.getBoolean(KEY_EXCLUDE_APPS, defaults.excludeApps),
             scanMode = ScanMode.fromWire(prefs.getString(KEY_SCAN, null)),
             noize = NoizeProfile.fromWire(
                 prefs.getString(KEY_NOIZE, null),
@@ -109,6 +125,7 @@ class SettingsRepository(context: Context) {
             keepaliveSeconds = prefs.getInt(KEY_KEEPALIVE, defaults.keepaliveSeconds),
             autoTune = prefs.getBoolean(KEY_AUTO_TUNE, defaults.autoTune),
             lanShare = prefs.getBoolean(KEY_LAN_SHARE, defaults.lanShare),
+            proxyOnly = prefs.getBoolean(KEY_PROXY_ONLY, defaults.proxyOnly),
             fragmentEnabled = prefs.getBoolean(KEY_FRAGMENT, defaults.fragmentEnabled),
             fragmentSize = prefs.getInt(KEY_FRAGMENT_SIZE, defaults.fragmentSize),
             fragmentDelayMs = prefs.getInt(KEY_FRAGMENT_DELAY, defaults.fragmentDelayMs),
@@ -138,10 +155,12 @@ class SettingsRepository(context: Context) {
     private fun write(value: WarpSettings) {
         prefs.edit()
             .putString(KEY_PROTOCOL, value.protocol.id)
+            .putString(KEY_HOME_PROTOCOL, value.homeProtocol.id)
             .putString(KEY_LANGUAGE, value.language.tag)
             .putString(KEY_THEME, value.theme.wire)
             .putString(KEY_TUNNEL_MODE, value.tunnelMode.wire)
             .putStringSet(KEY_TUNNELED_APPS, value.tunneledApps)
+            .putBoolean(KEY_EXCLUDE_APPS, value.excludeApps)
             .putString(KEY_SCAN, value.scanMode.wire)
             .putString(KEY_NOIZE, value.effectiveNoize.wire)
             .putString(KEY_IP, value.ipVersion.wire)
@@ -152,6 +171,7 @@ class SettingsRepository(context: Context) {
             .putInt(KEY_KEEPALIVE, value.keepaliveSeconds)
             .putBoolean(KEY_AUTO_TUNE, value.autoTune)
             .putBoolean(KEY_LAN_SHARE, value.lanShare)
+            .putBoolean(KEY_PROXY_ONLY, value.proxyOnly)
             .putBoolean(KEY_FRAGMENT, value.fragmentEnabled)
             .putInt(KEY_FRAGMENT_SIZE, value.fragmentSize)
             .putInt(KEY_FRAGMENT_DELAY, value.fragmentDelayMs)
@@ -177,8 +197,10 @@ class SettingsRepository(context: Context) {
         const val KEY_LANGUAGE = "language"
         const val KEY_THEME = "theme"
         const val KEY_PROTOCOL = "protocol"
+        const val KEY_HOME_PROTOCOL = "home_protocol"
         const val KEY_TUNNEL_MODE = "tunnel_mode"
         const val KEY_TUNNELED_APPS = "tunneled_apps"
+        const val KEY_EXCLUDE_APPS = "exclude_apps"
         const val KEY_SCAN = "scan_mode"
         const val KEY_NOIZE = "noize"
         const val KEY_IP = "ip_version"
@@ -189,6 +211,7 @@ class SettingsRepository(context: Context) {
         const val KEY_KEEPALIVE = "keepalive"
         const val KEY_AUTO_TUNE = "auto_tune"
         const val KEY_LAN_SHARE = "lan_share"
+        const val KEY_PROXY_ONLY = "proxy_only"
         const val KEY_FRAGMENT = "fragment"
         const val KEY_FRAGMENT_SIZE = "fragment_size"
         const val KEY_FRAGMENT_DELAY = "fragment_delay"

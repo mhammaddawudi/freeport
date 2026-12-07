@@ -47,6 +47,14 @@ class WarpApp : Application() {
         private set
     lateinit var engine: WarpEngine
         private set
+
+    /** The user's own V2Ray subscriptions and configs (the Configs tab). */
+    /** The app's own config pool, for the V2Ray tab's public page; null in the simulated build. */
+    var publicPool: io.github.mhammaddawudi.freeport.core.ConfigsTunnel? = null
+        private set
+
+    lateinit var subscriptions: io.github.mhammaddawudi.freeport.core.subs.Subscriptions
+        private set
     lateinit var trafficMeter: TrafficMeter
         private set
 
@@ -69,7 +77,14 @@ class WarpApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        io.github.mhammaddawudi.freeport.core.CrashGuard.install(this)
         settings = SettingsRepository(this)
+        subscriptions = io.github.mhammaddawudi.freeport.core.subs.Subscriptions(
+            this,
+            sessionPort = {
+                (engine.state.value as? io.github.mhammaddawudi.freeport.core.ConnectionState.Connected)?.socksPort?.takeIf { it > 0 }
+            },
+        )
         val cache = if (CoreProvider.isNative) PrefsEndpointCache(this) else NoEndpointCache
         val relay = if (CoreProvider.isNative) PsiphonRelay(this) else null
         val board = if (CoreProvider.isNative && BuildConfig.EDGE_BOARD_URL.isNotBlank()) {
@@ -85,7 +100,9 @@ class WarpApp : Application() {
                 mapOf(
                     Protocol.Psiphon to PsiphonDirect(this),
                     Protocol.Tor to TorTunnel(this),
-                    Protocol.Configs to io.github.mhammaddawudi.freeport.core.ConfigsTunnel(this, BuildConfig.EDGE_BOARD_URL),
+                    Protocol.Configs to io.github.mhammaddawudi.freeport.core.ConfigsTunnel(this, BuildConfig.EDGE_BOARD_URL)
+                        .also { publicPool = it },
+                    Protocol.Mine to io.github.mhammaddawudi.freeport.core.subs.MyConfigsTunnel(subscriptions),
                 )
             } else {
                 emptyMap()
@@ -119,12 +136,14 @@ class WarpApp : Application() {
                 override fun onActivityDestroyed(activity: android.app.Activity) = Unit
             },
         )
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO + io.github.mhammaddawudi.freeport.core.CrashGuard.handler("lan share")).launch {
             kotlinx.coroutines.flow.combine(engine.state, settings.settings) { state, chosen ->
                 val connected = state as? io.github.mhammaddawudi.freeport.core.ConnectionState.Connected
                 if (chosen.lanShare && connected != null) connected.socksPort.takeIf { it > 0 } ?: chosen.socksPort else 0
             }.distinctUntilChanged().collect { port -> if (port > 0) lanShare.start(port) else lanShare.stop() }
         }
         CoreLog.info("[*] Freeport ${BuildConfig.VERSION_NAME}${if (CoreProvider.isNative) "" else " · simulated core"}")
+        io.github.mhammaddawudi.freeport.core.CrashGuard.reportLast(this)
+        if (CoreProvider.isNative) subscriptions.startAutoUpdate()
     }
 }

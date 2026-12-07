@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.lerp
 
 enum class WarpTab(@StringRes val label: Int, val glyph: GlyphKind) {
     Home(R.string.tab_home, GlyphKind.Shield),
+    Configs(R.string.tab_configs, GlyphKind.V2Ray),
     Settings(R.string.tab_settings, GlyphKind.Sliders),
     Logs(R.string.tab_logs, GlyphKind.Terminal),
 }
@@ -56,16 +57,8 @@ fun FloatingTabBar(
         modifier = modifier
             .shadow(24.dp, shape, ambientColor = WarpColors.Shadow, spotColor = WarpColors.Shadow.copy(alpha = if (WarpColors.IsDark) 1f else 0.25f))
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(WarpColors.SurfaceRaised.copy(alpha = 0.92f), WarpColors.Surface.copy(alpha = 0.92f)),
-                ),
-            )
-            .border(
-                1.dp,
-                Brush.linearGradient(listOf(WarpColors.Violet.copy(alpha = 0.5f), WarpColors.Ink.copy(alpha = 0.06f), WarpColors.Aqua.copy(alpha = 0.35f))),
-                shape,
-            )
+            .background(WarpColors.SurfaceRaised.copy(alpha = 0.96f))
+            .border(1.dp, WarpColors.Hairline, shape)
             .padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -77,14 +70,14 @@ fun FloatingTabBar(
             // read as washed out instead of selected.
             // The chosen tab is a pill of aurora with dark text on it.
             val fill by animateFloatAsState(if (active) 1f else 0f, tween(260), label = "tabFill")
-            val pill = Aurora.colors().map { lerp(it, Color.White, 0.35f).copy(alpha = fill) }
+            val pill = WarpColors.Control.copy(alpha = fill)
             val foreground by animateColorAsState(
-                if (active) Color(0xFF0A0A18) else WarpColors.InkMuted, tween(240), label = "tabFg",
+                if (active) WarpColors.Void else WarpColors.InkMuted, tween(240), label = "tabFg",
             )
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.horizontalGradient(pill))
+                    .background(pill)
                     .clickable(role = Role.Tab) { onSelect(tab) }
                     .padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,

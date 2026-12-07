@@ -73,7 +73,7 @@ private val Protocol.traitRes: Int?
         Protocol.MasqueH2 -> R.string.protocol_trait_masque_h2
         Protocol.WireGuard -> R.string.protocol_trait_wireguard
         Protocol.Gool -> R.string.protocol_trait_gool
-        Protocol.Configs -> R.string.protocol_trait_configs
+        Protocol.Configs, Protocol.Mine -> R.string.protocol_trait_configs
         Protocol.Psiphon -> R.string.protocol_trait_psiphon
         Protocol.Tor -> R.string.protocol_trait_tor
     }
@@ -85,7 +85,7 @@ private val Protocol.glyph: GlyphKind
         Protocol.MasqueH2 -> GlyphKind.H2
         Protocol.WireGuard -> GlyphKind.Serpent
         Protocol.Gool -> GlyphKind.CloudNested
-        Protocol.Configs -> GlyphKind.V2Ray
+        Protocol.Configs, Protocol.Mine -> GlyphKind.V2Ray
         Protocol.Psiphon -> GlyphKind.LetterP
         Protocol.Tor -> GlyphKind.Onion
     }
@@ -94,10 +94,14 @@ private val Protocol.glyph: GlyphKind
 private fun Protocol.label(): String =
     if (this == Protocol.Auto) stringResource(R.string.protocol_auto) else displayName
 
-/** Automatic first, then Cloudflare's carriers, then the two networks outside it, Tor last. */
+/**
+ * Automatic first, then Cloudflare's carriers, then the two networks outside
+ * it, Tor last. V2Ray configs, public and the user's own, live on the
+ * Configs tab instead.
+ */
 private val ORDER = listOf(
     Protocol.Auto, Protocol.MasqueH3, Protocol.MasqueH2, Protocol.WireGuard, Protocol.Gool,
-    Protocol.Configs, Protocol.Psiphon, Protocol.Tor,
+    Protocol.Psiphon, Protocol.Tor,
 )
 
 /**

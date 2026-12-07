@@ -45,66 +45,66 @@ data class WarpPalette(
 )
 
 /**
- * Deep space with an aurora running through it: violet, cyan and mint, the
- * colours of the warp field behind the portal. The states keep their old
- * meaning — violet at rest, magenta while a session comes up, mint once it
- * carries traffic — so they read at a glance without a word on screen.
+ * Charcoal and cream, the logo's own two colours, with champagne gold for
+ * what is chosen. Quiet on purpose: no neon, nothing glowing. The states
+ * keep their meaning — stone at rest, champagne while a session comes up,
+ * sage once it carries traffic — in tones muted enough to sit together.
  */
 val DarkPalette = WarpPalette(
-    void = Color(0xFF04040B),
-    abyss = Color(0xFF080816),
-    surface = Color(0xFF0D0D1D),
-    surfaceRaised = Color(0xFF16162B),
-    hairline = Color(0x1FFFFFFF),
-    hairlineStrong = Color(0x47FFFFFF),
-    ink = Color(0xFFF4F4FF),
-    inkMuted = Color(0xFFA6A6C6),
-    inkFaint = Color(0xFF60607F),
+    void = Color(0xFF0E0D0C),
+    abyss = Color(0xFF131210),
+    surface = Color(0xFF1A1917),
+    surfaceRaised = Color(0xFF23211E),
+    hairline = Color(0x1FF3EDE2),
+    hairlineStrong = Color(0x40F3EDE2),
+    ink = Color(0xFFF3EDE2),
+    inkMuted = Color(0xFFB3AA9C),
+    inkFaint = Color(0xFF6F685E),
 
-    mint = Color(0xFF2EF2A0),
-    cyan = Color(0xFFE8E8F6),
-    selected = Color(0xFFA78BFA),
-    control = Color(0xFFE9E9F5),
-    aqua = Color(0xFF22D3EE),
+    mint = Color(0xFF4FCB86),
+    cyan = Color(0xFFEDE6DA),
+    selected = Color(0xFFD8B97A),
+    control = Color(0xFFF0E9DD),
+    aqua = Color(0xFFC9B48A),
 
-    violet = Color(0xFF8B5CFF),
-    indigo = Color(0xFF4F7CFF),
+    violet = Color(0xFFD9C7A6),
+    indigo = Color(0xFFA89276),
 
-    amber = Color(0xFFF2C46B),
-    coral = Color(0xFFFF7AB6),
-    rose = Color(0xFFFF4D6D),
-    flare = Color(0xFFFF4FD8),
+    amber = Color(0xFFE2B866),
+    coral = Color(0xFFE09A82),
+    rose = Color(0xFFE0675E),
+    flare = Color(0xFFE9C987),
     shadow = Color(0xFF000000),
-    sheetTop = Color(0xFF22223A),
+    sheetTop = Color(0xFF2A2824),
     isDark = true,
 )
 
-/** Day: pearl white, with the same aurora in deeper tones that hold on white. */
+/** Day: warm cream paper with charcoal ink and bronze where dark has champagne. */
 val LightPalette = WarpPalette(
-    void = Color(0xFFF3F2FA),
-    abyss = Color(0xFFEAE8F6),
-    surface = Color(0xFFF9F8FE),
-    surfaceRaised = Color(0xFFFFFFFF),
-    hairline = Color(0x1A14102A),
-    hairlineStrong = Color(0x3D14102A),
-    ink = Color(0xFF14122A),
-    inkMuted = Color(0xFF5A5874),
-    inkFaint = Color(0xFF8D8BA6),
+    void = Color(0xFFF4EFE6),
+    abyss = Color(0xFFEDE6DA),
+    surface = Color(0xFFFAF7F1),
+    surfaceRaised = Color(0xFFFFFDF9),
+    hairline = Color(0x1A1F1A12),
+    hairlineStrong = Color(0x3D1F1A12),
+    ink = Color(0xFF1C1A17),
+    inkMuted = Color(0xFF5E574C),
+    inkFaint = Color(0xFF9A9183),
 
-    mint = Color(0xFF07A36A),
-    cyan = Color(0xFF221F3A),
-    selected = Color(0xFF6D3CF5),
-    control = Color(0xFF1B1930),
-    aqua = Color(0xFF0891B2),
+    mint = Color(0xFF1E9457),
+    cyan = Color(0xFF24211C),
+    selected = Color(0xFF8C6A2E),
+    control = Color(0xFF1F1D19),
+    aqua = Color(0xFF8C6A2E),
 
-    violet = Color(0xFF6D3CF5),
-    indigo = Color(0xFF3B5BDB),
+    violet = Color(0xFF6E5530),
+    indigo = Color(0xFF5A4A36),
 
-    amber = Color(0xFFB7790A),
-    coral = Color(0xFFDB2777),
-    rose = Color(0xFFD9344A),
-    flare = Color(0xFFC026D3),
-    shadow = Color(0xFF3A3A55),
+    amber = Color(0xFFA8740F),
+    coral = Color(0xFFB4553E),
+    rose = Color(0xFFB83A33),
+    flare = Color(0xFF9C7425),
+    shadow = Color(0xFF5A4F3E),
     sheetTop = Color(0xFFFFFFFF),
     isDark = false,
 )
@@ -144,7 +144,7 @@ object WarpColors {
     val IsDark: Boolean @Composable @ReadOnlyComposable get() = LocalWarpPalette.current.isDark
 }
 
-/** The brand's aurora, left to right: violet, cyan, mint. */
+/** The brand's accent run, left to right: cream, champagne, sage. */
 object Aurora {
     @Composable
     @ReadOnlyComposable

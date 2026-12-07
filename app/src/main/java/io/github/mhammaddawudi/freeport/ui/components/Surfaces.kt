@@ -53,29 +53,15 @@ fun GlassCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val edge = if (accent != null) {
-        Brush.verticalGradient(listOf(accent.copy(alpha = 0.70f), accent.copy(alpha = 0.18f), accent.copy(alpha = 0.06f)))
-    } else {
-        // The aurora catching the top edge of the glass.
-        Brush.linearGradient(
-            listOf(
-                WarpColors.Violet.copy(alpha = 0.45f),
-                WarpColors.Aqua.copy(alpha = 0.18f),
-                WarpColors.Ink.copy(alpha = 0.04f),
-                WarpColors.Mint.copy(alpha = 0.10f),
-            ),
-        )
-    }
-    // Translucent, so the warp field shows faintly through.
-    val glass = if (WarpColors.IsDark) 0.72f else 0.82f
-    val wash = accent?.copy(alpha = 0.07f) ?: Color.Transparent
+    // Flat: one solid fill and one hairline, the accent's colour when it has one.
+    val edge = accent?.copy(alpha = 0.55f) ?: WarpColors.Hairline
+    val wash = accent?.copy(alpha = 0.06f) ?: Color.Transparent
     Column(
         modifier = modifier
             .shadow(18.dp, shape, ambientColor = WarpColors.Shadow, spotColor = WarpColors.Shadow.copy(alpha = if (WarpColors.IsDark) 0.6f else 0.22f))
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(WarpColors.SurfaceRaised.copy(alpha = glass), WarpColors.Surface.copy(alpha = glass))))
-            .topHighlight(if (WarpColors.IsDark) 0.14f else 0.5f)
-            .background(Brush.verticalGradient(listOf(wash, Color.Transparent)))
+            .background(WarpColors.Surface)
+            .background(wash)
             .border(1.dp, edge, shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(contentPadding),
@@ -93,7 +79,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier, trailing: String? 
             Modifier
                 .size(width = 3.dp, height = 12.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(Brush.verticalGradient(Aurora.colors())),
+                .background(WarpColors.Selected),
         )
         Spacer(Modifier.width(8.dp))
         Text(
@@ -165,7 +151,7 @@ fun AuroraBackground(modifier: Modifier = Modifier, glow: Color = WarpColors.Ink
 fun Modifier.topHighlight(alpha: Float = 0.10f): Modifier = drawWithContent {
     drawContent()
     drawLine(
-        Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = alpha), Color.Transparent)),
+        Color.White.copy(alpha = alpha * 0.6f),
         Offset(size.width * 0.1f, 0.5f),
         Offset(size.width * 0.9f, 0.5f),
         strokeWidth = 1f,

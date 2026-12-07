@@ -1,5 +1,9 @@
 package io.github.mhammaddawudi.freeport.ui
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.rememberCoroutineScope
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -44,16 +49,27 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.mhammaddawudi.freeport.core.ConnectionState
 import io.github.mhammaddawudi.freeport.core.isEngaged
+import io.github.mhammaddawudi.freeport.data.Protocol
 import io.github.mhammaddawudi.freeport.ui.components.WarpTab
-import io.github.mhammaddawudi.freeport.ui.components.WarpField
-import io.github.mhammaddawudi.freeport.ui.components.FieldFocus
-import io.github.mhammaddawudi.freeport.ui.components.LocalFieldFocus
 import io.github.mhammaddawudi.freeport.ui.components.FloatingTabBar
 import io.github.mhammaddawudi.freeport.ui.components.UpdateDialog
 import io.github.mhammaddawudi.freeport.ui.components.isShown
 import io.github.mhammaddawudi.freeport.data.AppLanguage
 import io.github.mhammaddawudi.freeport.ui.screens.AppPickerScreen
 import io.github.mhammaddawudi.freeport.ui.screens.HomeScreen
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import io.github.mhammaddawudi.freeport.ui.screens.BrandBar
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import io.github.mhammaddawudi.freeport.ui.screens.ConfigsActions
+import io.github.mhammaddawudi.freeport.ui.screens.ConfigsScreen
 import io.github.mhammaddawudi.freeport.ui.screens.LogsScreen
 import io.github.mhammaddawudi.freeport.ui.screens.SettingsScreen
 import io.github.mhammaddawudi.freeport.ui.theme.WarpColors
@@ -61,7 +77,10 @@ import io.github.mhammaddawudi.freeport.ui.theme.Tones
 
 @Composable
 fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val engineState by viewModel.state.collectAsStateWithLifecycle()
+    // A session closing shows as off at once: its capture is already gone,
+    // and the seconds its clients take to stop are not the user's to wait on.
+    val state = if (engineState is ConnectionState.Disconnecting) ConnectionState.Idle else engineState
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val reach by viewModel.reach.collectAsStateWithLifecycle()
     val probing by viewModel.probing.collectAsStateWithLifecycle()
@@ -71,6 +90,26 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
     val traffic by viewModel.traffic.collectAsStateWithLifecycle()
     val pingMs by viewModel.pingMs.collectAsStateWithLifecycle()
     val update by viewModel.update.collectAsStateWithLifecycle()
+    val subs by viewModel.subs.collectAsStateWithLifecycle()
+    val activeConfig by io.github.mhammaddawudi.freeport.core.subs.ActiveConfig.name.collectAsStateWithLifecycle()
+    val toggleRef = remember { arrayOf<(Protocol) -> Unit>({}) }
+    val configsActions = remember(viewModel) {
+        ConfigsActions(
+            toggle = { toggleRef[0](it) },
+            add = viewModel::addConfigs,
+            updateSubscription = viewModel::updateSubscription,
+            updateAll = viewModel::updateAllSubscriptions,
+            removeSubscription = viewModel::removeSubscription,
+            setAutoUpdate = viewModel::setSubscriptionAutoUpdate,
+            removeConfig = viewModel::removeConfig,
+            removeFailed = viewModel::removeFailedConfigs,
+            testAll = viewModel::testConfigs,
+            testOne = viewModel::testConfig,
+            testSubscription = viewModel::testSubscription,
+            publicConfigs = viewModel::publicConfigs,
+            use = viewModel::useConfig,
+        )
+    }
 
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(WarpTab.Home) }
@@ -88,7 +127,7 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
         if (result.resultCode == Activity.RESULT_OK) viewModel.connect() else viewModel.onVpnPermissionDenied()
     }
     val startVpn: () -> Unit = {
-        val consent = if (viewModel.needsVpnPermission) VpnService.prepare(context) else null
+        val consent = if (viewModel.needsVpnConsent) VpnService.prepare(context) else null
         if (consent != null) vpnLauncher.launch(consent) else viewModel.connect()
     }
     var askedNotifications by rememberSaveable { mutableStateOf(false) }
@@ -105,27 +144,57 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
             startVpn()
         }
     }
-    val onToggle: () -> Unit = {
+    // Home and the V2Ray tab each have their own button. The one whose
+    // protocol is running holds the connection; pressing the other's hands
+    // the connection over (the running one is closed first) rather than
+    // mixing the two.
+    val uiScope = rememberCoroutineScope()
+    val toggleFor: (Protocol) -> Unit = { target ->
         val current = viewModel.state.value
+        val running = viewModel.settings.value.protocol
         when {
-            current is ConnectionState.Disconnecting -> Unit
-            current.isEngaged -> viewModel.disconnect()
-            else -> requestConnect()
+            // Closing behind the scenes: a press already counts as the next connect.
+            // The service takes itself down once the old session is gone, so
+            // the new one is started just after that, not into a closing service.
+            current is ConnectionState.Disconnecting -> {
+                viewModel.setActiveProtocol(target)
+                uiScope.launch {
+                    viewModel.state.first { it !is ConnectionState.Disconnecting }
+                    delay(SERVICE_SETTLE_MS)
+                    requestConnect()
+                }
+            }
+            current.isEngaged && running == target -> viewModel.disconnect()
+            current.isEngaged -> {
+                viewModel.setActiveProtocol(target)
+                viewModel.reconnect()
+            }
+            else -> {
+                viewModel.setActiveProtocol(target)
+                requestConnect()
+            }
         }
     }
+    val onToggle: () -> Unit = { toggleFor(viewModel.settings.value.homeProtocol) }
+    toggleRef[0] = toggleFor
 
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val contentPadding = PaddingValues(top = top + 8.dp, bottom = bottom + 104.dp)
+    // Every tab scrolls under the fixed glass bar at the top.
+    val contentPadding = PaddingValues(top = top + TOP_BAR_HEIGHT + 4.dp, bottom = bottom + 104.dp)
+    // The app picker covers the bar, so it keeps the plain inset.
+    val pickerPadding = PaddingValues(top = top + 8.dp, bottom = bottom + 104.dp)
+    val haze = remember { HazeState() }
+    val density = LocalDensity.current
+    var tabBarWidth by remember { mutableStateOf(0.dp) }
     // Blurred behind the update dialog (Android 12+; older phones get the dim alone).
     val asking = isShown(update)
 
-    val fieldFocus = remember { FieldFocus() }
-    CompositionLocalProvider(LocalFieldFocus provides fieldFocus) {
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().then(if (asking) Modifier.blur(18.dp) else Modifier)) {
-            // The warp field: still at rest, light speed while connecting.
-            WarpField(state)
+            Box(Modifier.fillMaxSize().haze(haze)) {
+            // A plain ground: the app is quiet, the state shows on the button.
+            Box(Modifier.fillMaxSize().background(WarpColors.Void))
 
             AnimatedContent(
                 targetState = tab,
@@ -136,8 +205,9 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
             ) { current ->
                 when (current) {
                     WarpTab.Home -> HomeScreen(
-                        state = state,
-                        settings = settings,
+                        // Home shows only its own session; a V2Ray one belongs to that tab.
+                        state = if (settings.protocol.isV2Ray) ConnectionState.Idle else state,
+                        settings = settings.copy(protocol = settings.homeProtocol),
                         isNativeCore = viewModel.isNativeCore,
                         traffic = traffic,
                         pingMs = pingMs,
@@ -149,6 +219,16 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
                         onRegionUnlock = viewModel::setRegionUnlock,
                         onSelectExitCountry = viewModel::selectExitCountry,
                         contentPadding = contentPadding,
+                    )
+                    WarpTab.Configs -> ConfigsScreen(
+                        subs = subs,
+                        protocol = settings.protocol,
+                        state = state,
+                        pingMs = pingMs,
+                        activeName = activeConfig,
+                        actions = configsActions,
+                        contentPadding = contentPadding,
+                        barWidth = tabBarWidth,
                     )
                     WarpTab.Settings -> SettingsScreen(
                         state = state,
@@ -176,6 +256,24 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
                 }
             }
 
+            }
+
+            if (!appPickerOpen) {
+                val hairline = WarpColors.Hairline
+                // Fixed, like the desktop's: the tabs scroll under frosted glass.
+                BrandBar(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .hazeChild(haze, glassStyle())
+                        .drawBehind {
+                            drawLine(hairline, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f)
+                        }
+                        .padding(top = top)
+                        .height(TOP_BAR_HEIGHT)
+                        .padding(horizontal = 20.dp),
+                )
+            }
+
             SnackbarHost(
                 hostState = snackbar,
                 modifier = Modifier
@@ -198,7 +296,7 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
                     selected = settings.tunneledApps,
                     onToggle = viewModel::toggleApp,
                     onClose = { appPickerOpen = false },
-                    contentPadding = contentPadding,
+                    contentPadding = pickerPadding,
                 )
             }
 
@@ -210,7 +308,8 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(bottom = 16.dp),
+                        .padding(bottom = 16.dp)
+                        .onSizeChanged { tabBarWidth = with(density) { it.width.toDp() } },
                 )
             }
         }
@@ -221,6 +320,20 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
             onLater = viewModel::postponeUpdate,
         )
     }
-    }
 }
 
+
+private val TOP_BAR_HEIGHT = 64.dp
+
+/** Apple's frosted bar: a strong blur of what scrolls beneath, lightly tinted; a near-opaque tint where blur is unavailable. */
+@Composable
+private fun glassStyle(): HazeStyle = HazeStyle(
+    backgroundColor = WarpColors.Void,
+    tint = HazeTint(WarpColors.Surface.copy(alpha = if (WarpColors.IsDark) 0.55f else 0.62f)),
+    blurRadius = 24.dp,
+    noiseFactor = 0.04f,
+    fallbackTint = HazeTint(WarpColors.Surface.copy(alpha = 0.94f)),
+)
+
+/** How long a closing VPN service is given to stop before the next session starts it again. */
+private const val SERVICE_SETTLE_MS = 400L

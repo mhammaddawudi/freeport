@@ -57,6 +57,18 @@ class Tuner(
         protocol.noizeProfiles.flatMap { recipes(protocol, it) }.toSet()
             .mapNotNull { read(key(network, protocol, it))?.kbps }.maxOrNull()
 
+    /**
+     * What [protocol] delivered on [network] within the last [withinMs]: the
+     * line changes with the hour (WireGuard can beat MASQUE in the evening and
+     * lose to it at noon), so Automatic ranks by this before the long memory.
+     */
+    fun recentSpeedOf(network: String, protocol: Protocol, withinMs: Long = RECENT_MS): Long? {
+        val now = clock()
+        return protocol.noizeProfiles.flatMap { recipes(protocol, it) }.toSet()
+            .mapNotNull { read(key(network, protocol, it))?.takeIf { entry -> now - entry.at < withinMs }?.kbps }
+            .maxOrNull()
+    }
+
     private fun read(key: String): Entry? {
         val parts = store.get(key)?.split(',') ?: return null
         val kbps = parts.getOrNull(0)?.toLongOrNull() ?: return null
@@ -100,6 +112,9 @@ class Tuner(
         }
 
         private const val TTL_MS = 7L * 24 * 60 * 60 * 1000
+
+        /** How far back a measurement still says how the line is now. */
+        const val RECENT_MS = 3L * 60 * 60 * 1000
         private const val FAILURE_TTL_MS = 6L * 60 * 60 * 1000
     }
 }

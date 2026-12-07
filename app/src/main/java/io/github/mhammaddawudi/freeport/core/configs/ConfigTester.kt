@@ -29,7 +29,15 @@ import java.net.Socket
  * config, a whole batch under one Xray; and a download through the quickest
  * few, which is what the pool is finally ordered by.
  */
-class ConfigTester(private val xray: Xray, private val log: CoreLog = CoreLog) {
+class ConfigTester(
+    private val xray: Xray,
+    private val log: CoreLog = CoreLog,
+    /** A phone with little memory: fewer knocks at once and smaller Xray batches. */
+    private val lowEnd: Boolean = false,
+) {
+
+    /** How many configs one Xray process tests at once. */
+    val batchSize: Int get() = if (lowEnd) LOW_END_BATCH else BATCH
 
     /** A config that carried a real request, [delayMs] to the answer, [kbps] when measured. */
     data class Healthy(val link: ShareLink, val delayMs: Long, val kbps: Long = 0)
@@ -40,9 +48,9 @@ class ConfigTester(private val xray: Xray, private val log: CoreLog = CoreLog) {
      * so knocks still running then are left to finish on their own.
      */
     suspend fun knock(links: List<ShareLink>, want: Int, budgetMs: Long): List<ShareLink> {
-        val gate = Semaphore(KNOCK_PARALLEL)
+        val gate = Semaphore(if (lowEnd) LOW_END_KNOCK_PARALLEL else KNOCK_PARALLEL)
         val open = java.util.concurrent.ConcurrentHashMap<ShareLink, Long>()
-        val knocking = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val knocking = CoroutineScope(Dispatchers.IO + SupervisorJob() + io.github.mhammaddawudi.freeport.core.CrashGuard.handler("config knock"))
         links.forEach { link ->
             knocking.launch {
                 gate.withPermit {
@@ -129,6 +137,9 @@ class ConfigTester(private val xray: Xray, private val log: CoreLog = CoreLog) {
     companion object {
         const val PROBE_HOST = "cp.cloudflare.com"
         private const val KNOCK_PARALLEL = 256
+        private const val LOW_END_KNOCK_PARALLEL = 48
+        private const val BATCH = 80
+        private const val LOW_END_BATCH = 20
         private const val KNOCK_TIMEOUT_MS = 2_000
         private const val PROBE_TIMEOUT_MS = 8_000
         private const val SPEED_BYTES = 3_000_000

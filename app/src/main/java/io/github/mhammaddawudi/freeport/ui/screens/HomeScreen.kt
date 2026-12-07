@@ -111,10 +111,7 @@ fun HomeScreen(
             .padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(8.dp))
-        BrandBar()
-
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(14.dp))
         StatusBlock(state)
         ConnectOrb(state = state, onClick = onToggle, diameter = 272.dp)
         SessionLine(state, tone)
@@ -152,15 +149,15 @@ fun HomeScreen(
 
 /** The logo, the name, the Telegram channel and the author's profile. */
 @Composable
-private fun BrandBar() {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+internal fun BrandBar(modifier: Modifier = Modifier) {
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
                 .size(40.dp)
                 .clip(RoundedCornerShape(12.dp))
                 // Dark in both themes: the mark is white, as on the app icon.
-                .background(Brush.verticalGradient(LogoTile))
-                .border(1.dp, Brush.linearGradient(Aurora.colors()), RoundedCornerShape(12.dp)),
+                .background(LogoTile.first())
+                .border(1.dp, WarpColors.Hairline, RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Image(painterResource(R.mipmap.ic_launcher_foreground), contentDescription = null, Modifier.size(52.dp))
@@ -169,14 +166,14 @@ private fun BrandBar() {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.titleLarge.copy(
-                    brush = Brush.horizontalGradient(listOf(WarpColors.Ink, WarpColors.Ink) + Aurora.colors().drop(1)),
-                ),
+                style = MaterialTheme.typography.titleLarge,
+                color = WarpColors.Ink,
                 maxLines = 1,
             )
             Text(
                 text = "v${BuildConfig.VERSION_NAME}",
-                style = MaterialTheme.typography.labelSmall.copy(brush = Brush.horizontalGradient(Aurora.colors())),
+                style = MaterialTheme.typography.labelSmall,
+                color = WarpColors.InkFaint,
                 maxLines = 1,
             )
         }
@@ -256,7 +253,7 @@ private fun StatusBlock(state: ConnectionState) {
             append(state.protocol.displayName)
             if (state.mode == TunMode.ProxyOnly) {
                 if (isNotEmpty()) append(" · ")
-                append("proxy")
+                append(if (state.socksPort > 0) "SOCKS5 127.0.0.1:${state.socksPort}" else "proxy")
             }
         }
         is ConnectionState.Connecting -> state.protocol.displayName
@@ -276,10 +273,8 @@ private fun StatusBlock(state: ConnectionState) {
         ) { text ->
             Text(
                 text,
-                style = MaterialTheme.typography.displaySmall.copy(
-                    brush = if (state is ConnectionState.Connected) Brush.horizontalGradient(Aurora.colors()) else null,
-                ),
-                color = if (state is ConnectionState.Connected) Color.Unspecified else WarpColors.Ink,
+                style = MaterialTheme.typography.displaySmall,
+                color = if (state is ConnectionState.Connected) WarpColors.Mint else WarpColors.Ink,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
