@@ -76,7 +76,7 @@ fun UpdateDialog(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.55f))
+                .background(Color.Black.copy(alpha = if (WarpColors.IsDark) 0.38f else 0.18f))
                 // Swallows touches meant for the app underneath.
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
             contentAlignment = Alignment.Center,
@@ -115,10 +115,11 @@ private fun Card(info: AppUpdate, stage: UpdateUi, onDownload: () -> Unit, onLat
             .padding(horizontal = 28.dp)
             .widthIn(max = 380.dp)
             .fillMaxWidth()
-            .shadow(32.dp, shape, ambientColor = WarpColors.Shadow, spotColor = WarpColors.Shadow)
+            .shadow(28.dp, shape, ambientColor = WarpColors.Shadow, spotColor = WarpColors.Shadow.copy(alpha = if (WarpColors.IsDark) 0.9f else 0.25f))
             .clip(shape)
-            .background(WarpColors.SurfaceRaised)
-            .border(1.dp, WarpColors.Hairline, shape)
+            // Liquid glass: the blurred app shows through a thin tint.
+            .background(WarpColors.SurfaceRaised.copy(alpha = if (WarpColors.IsDark) 0.58f else 0.55f))
+            .liquidGlass(shape, WarpColors.IsDark)
             .semantics {
                 paneTitle = title
                 liveRegion = LiveRegionMode.Polite

@@ -37,8 +37,8 @@ android {
         applicationId = "io.github.mhammaddawudi.freeport"
         minSdk = 26
         targetSdk = 34
-        versionCode = 26
-        versionName = "3.3.1"
+        versionCode = 27
+        versionName = "3.3.11"
         // Where edges measured by people on the same operator are shared
         // (server/edge-board). Empty turns sharing off; each phone still
         // learns its own fast edges per operator.

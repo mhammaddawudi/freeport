@@ -401,13 +401,12 @@ class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
                     ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ?: true
                 if (!notVpn) return
 
-                if (activeNetwork != network) {
-                    activeNetwork = network
-                    CoreLog.info("[*] carrying the tunnel over a new network")
-                }
+                activeNetwork = network
                 runCatching { setUnderlyingNetworks(arrayOf(network)) }
                 val previous = lastRide
                 lastRide = network
+                // The first network the service sees is where it started, not a switch.
+                if (previous != null && previous != network) CoreLog.info("[*] carrying the tunnel over a new network")
                 // A different real network from the one the tunnel was built
                 // on: the tunnel is rebuilt on it, once the switch settles.
                 if (previous != null && previous != network) {

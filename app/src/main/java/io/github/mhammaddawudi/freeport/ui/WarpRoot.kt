@@ -63,8 +63,10 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
 import androidx.compose.foundation.layout.height
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import io.github.mhammaddawudi.freeport.ui.components.liquidGlass
 import io.github.mhammaddawudi.freeport.ui.screens.BrandBar
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -259,18 +261,18 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
             }
 
             if (!appPickerOpen) {
-                val hairline = WarpColors.Hairline
-                // Fixed, like the desktop's: the tabs scroll under frosted glass.
+                // A floating capsule of liquid glass: the tabs scroll under it.
+                val capsule = RoundedCornerShape(26.dp)
                 BrandBar(
                     Modifier
                         .align(Alignment.TopCenter)
+                        .padding(top = top + 6.dp, start = 12.dp, end = 12.dp)
+                        .shadow(18.dp, capsule, ambientColor = WarpColors.Shadow, spotColor = WarpColors.Shadow.copy(alpha = if (WarpColors.IsDark) 0.8f else 0.18f))
+                        .clip(capsule)
                         .hazeChild(haze, glassStyle())
-                        .drawBehind {
-                            drawLine(hairline, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f)
-                        }
-                        .padding(top = top)
-                        .height(TOP_BAR_HEIGHT)
-                        .padding(horizontal = 20.dp),
+                        .liquidGlass(capsule, WarpColors.IsDark)
+                        .height(TOP_BAR_HEIGHT - 8.dp)
+                        .padding(horizontal = 10.dp),
                 )
             }
 
@@ -325,12 +327,12 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
 
 private val TOP_BAR_HEIGHT = 64.dp
 
-/** Apple's frosted bar: a strong blur of what scrolls beneath, lightly tinted; a near-opaque tint where blur is unavailable. */
+/** Liquid glass: a light blur of what scrolls beneath, barely tinted, so it stays clear; a near-opaque tint where blur is unavailable. */
 @Composable
 private fun glassStyle(): HazeStyle = HazeStyle(
     backgroundColor = WarpColors.Void,
-    tint = HazeTint(WarpColors.Surface.copy(alpha = if (WarpColors.IsDark) 0.55f else 0.62f)),
-    blurRadius = 24.dp,
+    tint = HazeTint(WarpColors.Surface.copy(alpha = if (WarpColors.IsDark) 0.32f else 0.38f)),
+    blurRadius = 16.dp,
     noiseFactor = 0.04f,
     fallbackTint = HazeTint(WarpColors.Surface.copy(alpha = 0.94f)),
 )

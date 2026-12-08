@@ -296,6 +296,8 @@ private fun StatusBlock(state: ConnectionState) {
 
 @Composable
 private fun SessionLine(state: ConnectionState, tone: Tone) {
+    val shown = state is ConnectionState.Connected || (state is ConnectionState.Scanning && state.progress.total > 0)
+    if (!shown) return
     Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
         when (state) {
             is ConnectionState.Connected -> {

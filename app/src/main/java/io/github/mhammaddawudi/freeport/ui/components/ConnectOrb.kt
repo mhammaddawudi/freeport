@@ -184,11 +184,5 @@ fun ConnectOrb(
                 )
             }
         }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = label.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 3.sp),
-            color = if (connected) WarpColors.Mint else WarpColors.InkMuted,
-        )
     }
 }
