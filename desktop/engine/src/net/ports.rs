@@ -39,6 +39,40 @@ pub async fn carries(port: u16) -> bool {
     matches!(timeout(PROBE_TIMEOUT, attempt).await, Ok(Ok(())))
 }
 
+/// Sites outside Cloudflare, each answering plain HTTP on port 80. A tunnel
+/// can carry Cloudflare's own hosts (the CONNECT above, the speed test)
+/// while the rest of the internet stalls behind it; then Telegram and
+/// Instagram never load although the session looks healthy.
+const OUTSIDE: [(&str, &str); 3] = [
+    ("www.gstatic.com", "/generate_204"),
+    ("telegram.org", "/"),
+    ("www.instagram.com", "/"),
+];
+const REACH_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// Whether real data comes back from outside Cloudflare through the proxy
+/// on `port`: true as soon as any of [OUTSIDE] answers with an HTTP status line.
+pub async fn reaches(port: u16) -> bool {
+    for (host, path) in OUTSIDE {
+        if matches!(timeout(REACH_TIMEOUT, answers(port, host, path)).await, Ok(Ok(true))) {
+            return true;
+        }
+    }
+    false
+}
+
+async fn answers(port: u16, host: &str, path: &str) -> anyhow::Result<bool> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
+    socks::connect(&mut stream, host, 80).await?;
+    stream
+        .write_all(format!("HEAD {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes())
+        .await?;
+    let mut head = [0u8; 5];
+    stream.read_exact(&mut head).await?;
+    Ok(&head == b"HTTP/")
+}
+
 /// Waits until the proxy on `port` carries a connection, or `within` runs
 /// out. The core binds its port before the tunnel is up and holds it for the
 /// whole run, so a listener alone says nothing about the tunnel.

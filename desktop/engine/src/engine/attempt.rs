@@ -329,13 +329,9 @@ impl Engine {
 
     /// Cloudflare is out of reach here: the tunnels that do not go through it.
     async fn leave_cloudflare(self: &Arc<Self>, base: &Settings) -> Outcome {
-        for protocol in [Protocol::Configs, Protocol::Psiphon, Protocol::Tor] {
+        // V2Ray is picked by hand only; Automatic never connects with it.
+        for protocol in [Protocol::Psiphon, Protocol::Tor] {
             if protocol == Protocol::Tor && !super::tor::is_available() {
-                continue;
-            }
-            if protocol == Protocol::Configs && !(super::configs::is_available() && self.configs.is_ready()) {
-                // A pool still to be built takes minutes; it fills in the background instead.
-                log::info!(target: "freeport", "[*] automatic: V2Ray has no tested configs yet, skipped for now");
                 continue;
             }
             log::info!(target: "freeport", "[*] automatic: nothing carried on MASQUE or WireGuard, trying {}", protocol.name());
@@ -703,6 +699,13 @@ impl Engine {
             "[*] {} delivers {} KB/s, first byte in {}ms",
             endpoint.socket(), measured.kbps, measured.first_byte_ms
         );
+        // The speed test is Cloudflare's own server; an edge can pass it and
+        // still carry nothing to Telegram or Instagram.
+        if !self.settling.load(Ordering::SeqCst) && !ports::reaches(port).await {
+            self.slow.lock().insert(endpoint.socket());
+            self.cache.forget(settings.protocol, settings.ip_version);
+            return Some(Verdict::dead(format!("{} reaches Cloudflare but not the rest of the internet", endpoint.socket())));
+        }
         let tested = SharedEdge { addr: endpoint.ip, port: endpoint.port, rtt: measured.first_byte_ms, kbps: measured.kbps, up: 0 };
         let protocol = settings.protocol;
         let ip = settings.ip_version;

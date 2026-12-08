@@ -22,6 +22,15 @@ pub(crate) const BOARD: &str = "https://freeport-edge-board.freeport-mhd.workers
 const DIRECT_TIMEOUT: Duration = Duration::from_millis(1_500);
 const TUNNEL_TIMEOUT: Duration = Duration::from_secs(5);
 const KEEP: Duration = Duration::from_secs(3 * 24 * 3600);
+/// The board refreshes its answer every quarter hour; asking sooner only
+/// spends its daily request allowance.
+const REFETCH: Duration = Duration::from_secs(10 * 60);
+/// The board writes an edge at most once per half hour anyway.
+const REPORT_EVERY: Duration = Duration::from_secs(30 * 60);
+
+/// When each edge was last shared, for this run.
+static REPORTED: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, u64>>> =
+    std::sync::LazyLock::new(Default::default);
 const MAX_EDGES: usize = 6;
 
 const REEL_BYTES: u64 = 1_000_000;
@@ -117,6 +126,12 @@ pub async fn fetch(protocol: Protocol, ip: IpVersion, socks: Option<u16>) -> Vec
     let Some(proto) = proto_id(protocol) else { return Vec::new() };
     let timeout = if socks.is_some() { TUNNEL_TIMEOUT } else { DIRECT_TIMEOUT };
     let url = format!("{BOARD}/v1/edges?p={proto}&ip={}&net=x", fam(ip));
+    let kept = kept_file(proto, ip)
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<Kept>(&text).ok());
+    if let Some(recent) = kept.as_ref().filter(|kept| now_secs().saturating_sub(kept.at) < REFETCH.as_secs()) {
+        return recent.edges.iter().filter(|e| e.port > 0 && is_cloudflare_edge(&e.addr)).take(MAX_EDGES).cloned().collect();
+    }
     let fresh = async {
         let answer: Answer = client(socks, timeout)?.get(&url).send().await?.error_for_status()?.json().await?;
         anyhow::Ok(answer.edges)
@@ -128,9 +143,7 @@ pub async fn fetch(protocol: Protocol, ip: IpVersion, socks: Option<u16>) -> Vec
             }
             edges
         }
-        _ => kept_file(proto, ip)
-            .and_then(|path| fs::read_to_string(path).ok())
-            .and_then(|text| serde_json::from_str::<Kept>(&text).ok())
+        _ => kept
             .filter(|kept| now_secs().saturating_sub(kept.at) < KEEP.as_secs())
             .map(|kept| kept.edges)
             .unwrap_or_default(),
@@ -141,6 +154,13 @@ pub async fn fetch(protocol: Protocol, ip: IpVersion, socks: Option<u16>) -> Vec
 /// Shares how an edge did; failures only cost a log line.
 pub async fn report(protocol: Protocol, ip: IpVersion, edge: SharedEdge, socks: Option<u16>) {
     let Some(proto) = proto_id(protocol) else { return };
+    let name = format!("{proto}.{}.{}:{}", fam(ip), edge.addr, edge.port);
+    let now = now_secs();
+    if let Some(last) = REPORTED.lock().insert(name, now) {
+        if now.saturating_sub(last) < REPORT_EVERY.as_secs() {
+            return;
+        }
+    }
     let body = serde_json::json!({
         "p": proto, "ip": fam(ip), "net": "x",
         "addr": edge.addr.to_string(), "port": edge.port, "rtt": edge.rtt, "kbps": edge.kbps, "up": edge.up,
@@ -173,11 +193,13 @@ pub async fn measure(socks: u16, bytes: usize, window: Duration, up_bytes: usize
         .error_for_status()?;
     let mut stream = response.bytes_stream();
     let (mut total, mut first, mut warm) = (0u64, None, None::<(Instant, u64)>);
+    let mut first_at = None::<Instant>;
     let deadline = Instant::now() + window;
     while Instant::now() < deadline {
         let next = tokio::time::timeout_at(deadline.into(), stream.next()).await;
         let Ok(Some(Ok(chunk))) = next else { break };
         first.get_or_insert_with(|| opened.elapsed().as_millis() as u64);
+        first_at.get_or_insert_with(Instant::now);
         total += chunk.len() as u64;
         if warm.is_none() && total >= 64 * 1024 {
             warm = Some((Instant::now(), total));
@@ -189,7 +211,12 @@ pub async fn measure(socks: u16, bytes: usize, window: Duration, up_bytes: usize
             let ms = at.elapsed().as_millis().max(1) as u64;
             (total - base) * 1000 / ms / 1024
         })
-        .unwrap_or(0);
+        // Under the warm-up the whole window is the sample: a line still in
+        // TCP slow start is slow, not dead, and used to read as 0 KB/s.
+        .unwrap_or_else(|| {
+            let ms = first_at.map_or(1, |at| at.elapsed().as_millis().max(1) as u64);
+            (total * 1000 / ms / 1024).max(1)
+        });
     let up = if up_bytes > 0 { upload(&client, up_bytes).await.unwrap_or(0) } else { 0 };
     Ok(Measured { kbps, up, first_byte_ms })
 }

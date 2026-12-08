@@ -102,7 +102,8 @@ impl Protocol {
             Protocol::MasqueH3 => &[Protocol::WireGuard, Protocol::MasqueH2, Protocol::Gool],
             Protocol::MasqueH2 => &[Protocol::MasqueH3, Protocol::WireGuard, Protocol::Gool],
             Protocol::WireGuard => &[Protocol::MasqueH3, Protocol::MasqueH2, Protocol::Gool],
-            Protocol::Configs => &[Protocol::MasqueH2, Protocol::MasqueH3, Protocol::WireGuard, Protocol::Psiphon],
+            // V2Ray keeps its own path: it never falls back to the WARP protocols.
+            Protocol::Configs => &[],
             Protocol::Psiphon => &[Protocol::MasqueH2, Protocol::MasqueH3, Protocol::WireGuard, Protocol::Tor],
             Protocol::Tor => &[Protocol::Psiphon, Protocol::MasqueH2],
         }

@@ -79,6 +79,18 @@ impl Default for Status {
     }
 }
 
+const NETWORK_POLL: std::time::Duration = std::time::Duration::from_secs(3);
+const NETWORK_SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Stops the network watcher with the session that started it.
+struct NetworkWatch(JoinHandle<()>);
+
+impl Drop for NetworkWatch {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 pub struct Engine {
     pub front: Front,
     status: watch::Sender<Status>,
@@ -134,6 +146,44 @@ impl Engine {
         })
     }
 
+    /// Starts the session over when the computer moves to another network
+    /// while connected: a UDP tunnel keeps sending from the old one and would
+    /// sit dead until the health check gave up on it.
+    fn watch_network(self: Arc<Self>, settings: Settings) -> impl std::future::Future<Output = ()> + Send {
+        async move { self.watch_network_loop(settings).await }
+    }
+
+    async fn watch_network_loop(self: Arc<Self>, settings: Settings) {
+        let mut known = crate::net::netwatch::fingerprint();
+        loop {
+            tokio::time::sleep(NETWORK_POLL).await;
+            let now = crate::net::netwatch::fingerprint();
+            if now.is_none() || now == known {
+                continue;
+            }
+            // A switch comes as several changes; act once it has settled.
+            tokio::time::sleep(NETWORK_SETTLE).await;
+            let settled = crate::net::netwatch::fingerprint();
+            if settled != now {
+                continue;
+            }
+            let empty = settled.as_deref() == Some("");
+            known = settled;
+            if empty || self.status.borrow().phase != Phase::Connected {
+                continue;
+            }
+            log::info!(target: "freeport", "[*] the network changed; reconnecting on the new one");
+            // Its own task: connecting ends this session, and this watcher with it.
+            let engine = self.clone();
+            let settings = settings.clone();
+            // Boxed: the session this starts runs a watcher of its own.
+            let again: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
+                Box::pin(async move { engine.connect(settings).await });
+            tokio::spawn(again);
+            return;
+        }
+    }
+
     pub fn watch(&self) -> watch::Receiver<Status> {
         self.status.subscribe()
     }
@@ -185,6 +235,9 @@ impl Engine {
     }
 
     async fn run_session(self: Arc<Self>, chosen: Settings) {
+        let watcher: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
+            Box::pin(self.clone().watch_network(chosen.clone()));
+        let _network = NetworkWatch(tokio::spawn(watcher));
         let mut attempt: u32 = 0;
         let mut fallback: usize = 0;
         let mut rotations: u32 = 0;

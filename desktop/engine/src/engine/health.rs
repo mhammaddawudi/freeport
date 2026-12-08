@@ -66,7 +66,8 @@ impl Engine {
         let moved = self.front.stats.down.load(std::sync::atomic::Ordering::Relaxed);
         let busy = moved.saturating_sub(watch.moved) > 64 * 1024;
         watch.moved = moved;
-        if !ports::carries(watch.inner).await {
+        // Real data from outside Cloudflare, not just a granted CONNECT to it.
+        if !ports::reaches(watch.inner).await {
             if busy {
                 watch.tunnel_misses = 0;
                 return None;
@@ -83,7 +84,7 @@ impl Engine {
         watch.tunnel_misses = 0;
 
         let port = watch.relay?;
-        if ports::carries(port).await {
+        if ports::reaches(port).await {
             watch.relay_misses = 0;
             return None;
         }

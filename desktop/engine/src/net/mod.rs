@@ -3,6 +3,7 @@ pub mod exit;
 pub mod front;
 pub mod http;
 pub mod lan;
+pub mod netwatch;
 pub mod ports;
 pub mod socks;
 pub mod sysproxy;
