@@ -114,7 +114,13 @@ object ThroughputProbe {
                     }
                 }
                 if (firstAt < 0) return@use null
-                val kbps = rate(total - warmBytes, warmAt) ?: return@use null
+                // Under the warm-up the whole window is the sample: a line still in
+                // TCP slow start is slow, not dead, and used to read as 0 KB/s.
+                val kbps = if (warmAt >= 0) {
+                    rate(total - warmBytes, warmAt) ?: return@use null
+                } else {
+                    rate(total, firstAt) ?: 1
+                }
                 Measurement(kbps, firstAt - opened)
             }
         } finally {

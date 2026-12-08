@@ -35,4 +35,54 @@ object SocksProbe {
             reply[1] == 0x00.toByte()
         }
     }.getOrDefault(false)
+
+    /**
+     * Sites outside Cloudflare, each answering plain HTTP on port 80. A tunnel
+     * can carry Cloudflare's own hosts (the CONNECT above, the speed test)
+     * while the rest of the internet stalls behind it; then Telegram and
+     * Instagram never load although the session looks healthy.
+     */
+    private val OUTSIDE = listOf(
+        "www.gstatic.com" to "/generate_204",
+        "telegram.org" to "/",
+        "www.instagram.com" to "/",
+    )
+    const val REACH_TIMEOUT_MS = 6_000
+
+    /**
+     * Whether real data comes back from outside Cloudflare: true as soon as
+     * any of [OUTSIDE] answers with an HTTP status line. Blocking.
+     */
+    fun reaches(port: Int, timeoutMs: Int = REACH_TIMEOUT_MS): Boolean =
+        OUTSIDE.any { (host, path) -> answers(port, host, path, timeoutMs) }
+
+    private fun answers(port: Int, host: String, path: String, timeoutMs: Int): Boolean = runCatching {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), timeoutMs)
+            socket.soTimeout = timeoutMs
+            val output = socket.getOutputStream()
+            val input = DataInputStream(socket.getInputStream())
+
+            output.write(byteArrayOf(0x05, 0x01, 0x00))
+            val greeting = ByteArray(2).also { input.readFully(it) }
+            if (greeting[0] != 0x05.toByte() || greeting[1] != 0x00.toByte()) return@use false
+
+            val name = host.toByteArray(Charsets.US_ASCII)
+            output.write(byteArrayOf(0x05, 0x01, 0x00, 0x03, name.size.toByte()) + name + byteArrayOf(0x00, 0x50))
+            val reply = ByteArray(4).also { input.readFully(it) }
+            if (reply[1] != 0x00.toByte()) return@use false
+            // The rest of the reply: the bound address, by its type, and the port.
+            val skip = when (reply[3].toInt()) {
+                0x01 -> 4
+                0x04 -> 16
+                0x03 -> input.readUnsignedByte()
+                else -> return@use false
+            }
+            input.readFully(ByteArray(skip + 2))
+
+            output.write("HEAD $path HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+            val head = ByteArray(5).also { input.readFully(it) }
+            String(head, Charsets.US_ASCII) == "HTTP/"
+        }
+    }.getOrDefault(false)
 }

@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -674,9 +675,10 @@ private fun ConnectBar(
                 .height(BAR_HEIGHT)
                 .shadow(18.dp, pill, ambientColor = WarpColors.Shadow, spotColor = WarpColors.Shadow)
                 .clip(pill)
-                .background(WarpColors.SurfaceRaised.copy(alpha = 0.95f))
-                .background(tint.copy(alpha = if (engaged) 0.12f else 0.04f))
-                .border(1.dp, tint.copy(alpha = 0.45f), pill)
+                // Solid colours only: stacked translucent layers drew parts of
+                // this bar and its button blank on some phones.
+                .background(lerp(WarpColors.SurfaceRaised, tint, if (engaged) 0.12f else 0.04f))
+                .border(1.dp, lerp(WarpColors.SurfaceRaised, tint, 0.45f), pill)
                 .padding(start = 18.dp, end = BUTTON_SIZE / 2 + 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -686,21 +688,20 @@ private fun ConnectBar(
             }
         }
         val live = enabled || engaged
+        val face = if (live) tint else lerp(WarpColors.SurfaceRaised, tint, 0.45f)
         Box(
             Modifier
                 .align(Alignment.CenterEnd)
                 .size(BUTTON_SIZE)
-                .shadow(14.dp, CircleShape, ambientColor = tint, spotColor = tint)
+                .shadow(14.dp, CircleShape, ambientColor = WarpColors.Shadow, spotColor = WarpColors.Shadow)
                 .clip(CircleShape)
-                .background(if (connected) tint else WarpColors.SurfaceRaised)
-                .background(if (connected) Color.Transparent else tint.copy(alpha = 0.20f))
-                .border(1.5.dp, tint.copy(alpha = 0.7f), CircleShape)
-                .alpha(if (live) 1f else 0.45f)
+                .background(if (connected) tint else lerp(WarpColors.SurfaceRaised, tint, 0.20f))
+                .border(1.5.dp, lerp(WarpColors.SurfaceRaised, face, 0.7f), CircleShape)
                 .clickable(enabled = live, role = Role.Button, onClick = onToggle),
             contentAlignment = Alignment.Center,
         ) {
             if (busy) CircularProgressIndicator(Modifier.size(BUTTON_SIZE - 6.dp), color = tint, strokeWidth = 2.5.dp)
-            Glyph(GlyphKind.Power, if (connected) WarpColors.Void else tint, Modifier.size(28.dp), strokeWidth = 2.4.dp)
+            Glyph(GlyphKind.Power, if (connected) WarpColors.Void else face, Modifier.size(28.dp), strokeWidth = 2.4.dp)
         }
     }
 }

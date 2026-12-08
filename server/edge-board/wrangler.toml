@@ -6,3 +6,7 @@ compatibility_date = "2025-10-01"
 binding = "DB"
 database_name = "freeport-edges"
 database_id = "e90111be-5294-466b-97a2-eeee5385a42c"
+
+# The daily cleanup of edges and configs nobody confirmed lately.
+[triggers]
+crons = ["17 2 * * *"]

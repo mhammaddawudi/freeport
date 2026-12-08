@@ -178,7 +178,8 @@ class NativeWarpCore : WarpCore {
         false
     }
 
-    override suspend fun carries(port: Int): Boolean = io { SocksProbe.carries(port) }
+    // Real data from outside Cloudflare, not just a granted CONNECT to it.
+    override suspend fun carries(port: Int): Boolean = io { SocksProbe.reaches(port) }
 
     override suspend fun stopTunnel(job: JobHandle) {
         io {

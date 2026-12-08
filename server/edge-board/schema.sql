@@ -9,10 +9,11 @@ CREATE TABLE IF NOT EXISTS edges (
   up      INTEGER NOT NULL DEFAULT 0,
   n       INTEGER NOT NULL DEFAULT 1,
   updated INTEGER NOT NULL,
+  score   REAL GENERATED ALWAYS AS
+          (rtt + 976562.0 / MAX(kbps, 1) + (CASE WHEN up > 0 THEN 244140.0 / up ELSE 500 END)) VIRTUAL,
   PRIMARY KEY (net, proto, fam, addr, port)
 );
-CREATE INDEX IF NOT EXISTS edges_rank ON edges (net, proto, fam, kbps DESC);
-CREATE INDEX IF NOT EXISTS edges_pool ON edges (proto, fam, updated);
+CREATE INDEX IF NOT EXISTS edges_best ON edges (proto, fam, score);
 
 -- Public V2Ray configs as Freeport users found them: one row per config, shared by everyone.
 CREATE TABLE IF NOT EXISTS configs (
@@ -24,4 +25,4 @@ CREATE TABLE IF NOT EXISTS configs (
   fail    INTEGER NOT NULL DEFAULT 0,
   updated INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS configs_rank ON configs (updated, kbps DESC);
+CREATE INDEX IF NOT EXISTS configs_best ON configs (kbps DESC, delay);

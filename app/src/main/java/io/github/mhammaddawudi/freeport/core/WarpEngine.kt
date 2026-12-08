@@ -330,6 +330,24 @@ class WarpEngine(
         }
     }
 
+    /**
+     * The phone moved to another network (Wi-Fi off, onto mobile data): a
+     * UDP tunnel keeps sending from the old one and would sit dead until the
+     * health check gave up on it, so the session starts over on the new one,
+     * with that network's own edges and tuning. Only a session that is up.
+     */
+    fun networkSwitched() {
+        scope.launch {
+            control.withLock {
+                val current = host ?: return@withLock
+                if (session?.isActive != true || state.value !is ConnectionState.Connected) return@withLock
+                log.info("[*] the network changed; reconnecting on the new one")
+                stopSession(final = false, during = ConnectionState.Preparing(settings.current().protocol))
+                session = scope.launch { runSession(current) }
+            }
+        }
+    }
+
     /** Ends the session; [final] says nothing follows, so the state goes to Idle. */
     private suspend fun stopSession(final: Boolean = true, during: ConnectionState = ConnectionState.Disconnecting) {
         val running = session
@@ -561,7 +579,8 @@ class WarpEngine(
         var triedFirst: Protocol? = null
         if (!returning) {
             cache.recallAutoFallback(network)
-                ?.takeIf { protocol -> direct[protocol]?.let { it.isAvailable && it.isReady } == true }
+                // V2Ray belongs to its own tab; Automatic never connects with it.
+                ?.takeIf { protocol -> !protocol.isV2Ray && direct[protocol]?.let { it.isAvailable && it.isReady } == true }
                 ?.let { protocol ->
                     log.info("[*] automatic: ${protocol.displayName} carried on this network last time, trying it first")
                     triedFirst = protocol
@@ -575,25 +594,7 @@ class WarpEngine(
         // should not send the session to Psiphon, which is far slower: look
         // once more before leaving Cloudflare. Coming back from Psiphon, only
         // the known edges are tried, so a failed look costs seconds, not a scan.
-        // With tested V2Ray configs at hand a second scan only delays them.
-        val configsReady = direct[Protocol.Configs]?.let { it.isAvailable && it.isReady } == true
-        val rounds = if (returning || configsReady) 1 else AUTO_ROUNDS
-        // A network where WARP never carried, with V2Ray configs already
-        // tested on it: those connect in seconds and carry Instagram, where
-        // a WARP scan would keep the user waiting. A WARP edge that answers
-        // later takes the session back ([watchDirect]).
-        var configsTried = triedFirst == Protocol.Configs
-        // WARP counts as proven here only when what carried it last has not
-        // stalled since: a MASQUE edge at 80 KB/s that dropped a minute later
-        // kept Automatic on it while a config carried 1.8 MB/s in three seconds.
-        val proven = cache.recallAuto(network)?.takeIf { (protocol, _) -> protocol !in stalled }
-        if (!configsTried && configsReady && !returning && base.pinnedPeer.isBlank() && proven == null) {
-            configsTried = true
-            log.info("[*] automatic: WARP is not reliable on this network; V2Ray configs first")
-            val outcome = runDirect(base.copy(protocol = Protocol.Configs), host, viaAuto = true)
-            if (outcome.connected) return outcome
-            log.warn("[-] ${outcome.reason}")
-        }
+        val rounds = if (returning) 1 else AUTO_ROUNDS
         // Protocols that answered but did not carry this attempt: the next
         // look passes over them, so MASQUE is not hidden behind WireGuard.
         val failed = mutableSetOf<Protocol>()
@@ -621,20 +622,15 @@ class WarpEngine(
         // that do not go through it. Warp in warp is left to whoever
         // picks it by hand.
         for (protocol in AUTO_FALLBACK) {
-            if (protocol == triedFirst || (protocol == Protocol.Configs && configsTried)) continue
+            if (protocol == triedFirst) continue
             val tunnel = direct[protocol]
             if (tunnel?.isAvailable != true) continue
-            // A config pool still to be built takes minutes; it fills in the background instead.
-            if (!tunnel.isReady) {
-                log.info("[*] automatic: ${protocol.displayName} has no tested configs on this network yet, skipped for now")
-                continue
-            }
             log.info("[*] automatic: nothing answered on MASQUE or WireGuard, trying ${protocol.displayName}")
             val outcome = runDirect(base.copy(protocol = protocol), host, viaAuto = true)
             if (outcome.connected) return outcome
             log.warn("[-] ${outcome.reason}")
         }
-        return Outcome("automatic: nothing answered on MASQUE, WireGuard, V2Ray, Psiphon or Tor")
+        return Outcome("automatic: nothing answered on MASQUE, WireGuard, Psiphon or Tor")
     }
 
     /**
@@ -1286,14 +1282,12 @@ class WarpEngine(
                         }
                     }
                     slowedDown(guard, settings, endpoint)?.let { reason ->
-                        // WARP throttled again soon after its last refresh: on
-                        // such a line each refresh buys minutes, and tested V2Ray
-                        // configs carry steadily. Automatic moves the session there.
-                        val configsReady = this@WarpEngine.direct[Protocol.Configs]?.let { it.isAvailable && it.isReady } == true
-                        if (viaAuto && refreshes.size >= 2 && configsReady) {
+                        // Throttled again soon after its last refresh: Automatic
+                        // tries another protocol first next time.
+                        if (viaAuto && refreshes.size >= 2) {
                             cache.markStalled(cacheKey(settings), System.currentTimeMillis())
                             cache.forgetAuto(network)
-                            log.warn("[-] automatic: ${settings.protocol.displayName} keeps slowing down here; moving to V2Ray configs")
+                            log.warn("[-] automatic: ${settings.protocol.displayName} keeps slowing down here; trying another protocol")
                         }
                         carryOver = CarryOver(since)
                         coroutineContext.cancelChildren()
@@ -1375,13 +1369,21 @@ class WarpEngine(
         }
         val kbps = measured.kbps
         log.info("[*] ${endpoint.socket} delivers $kbps KB/s, first byte in ${measured.firstByteMs}ms")
-        // A trickle is not a connection: an H2 edge at 0–80 KB/s was handed
-        // to the device as connected and nothing, not even Telegram, loaded.
+        // Only an edge that carries next to nothing is dead here; a slow one
+        // is left to the rotation below, as before, since slow still beats none.
         if (kbps < DEAD_KBPS && !settling && settings.pinnedPeer.isBlank()) {
             slowEdges += endpoint.socket
             forget(settings, viaAuto)
             cache.dropFromPool(cacheKey(settings), endpoint.socket)
             return Verdict("${endpoint.socket} carries only $kbps KB/s, too little to use", dead = true)
+        }
+        // The speed test is Cloudflare's own server; an edge can pass it and
+        // still carry nothing to Telegram or Instagram.
+        if (!settling && settings.pinnedPeer.isBlank() && !withContext(Dispatchers.IO) { SocksProbe.reaches(settings.socksPort) }) {
+            slowEdges += endpoint.socket
+            forget(settings, viaAuto)
+            cache.dropFromPool(cacheKey(settings), endpoint.socket)
+            return Verdict("${endpoint.socket} reaches Cloudflare but not the rest of the internet", dead = true)
         }
         val tested = endpoint.copy(rttMs = measured.firstByteMs)
         // Through the tunnel: the board is usually blocked on the open network.
@@ -1572,8 +1574,9 @@ class WarpEngine(
         // When the network outside Cloudflare will not answer, Cloudflare may.
         Protocol.Psiphon -> listOf(Protocol.MasqueH2, Protocol.MasqueH3, Protocol.WireGuard, Protocol.Tor)
         Protocol.Tor -> listOf(Protocol.Psiphon, Protocol.MasqueH2, Protocol.MasqueH3, Protocol.WireGuard)
-        Protocol.Configs -> listOf(Protocol.MasqueH2, Protocol.MasqueH3, Protocol.WireGuard, Protocol.Psiphon)
-        Protocol.Mine -> listOf(Protocol.Configs, Protocol.MasqueH2, Protocol.MasqueH3, Protocol.WireGuard)
+        // The V2Ray tab keeps its own path: it never falls back to Home's protocols.
+        Protocol.Configs -> emptyList()
+        Protocol.Mine -> listOf(Protocol.Configs)
     }
 
     /** Picks a local port nothing is sitting on, starting from the chosen one. */
@@ -1678,8 +1681,8 @@ class WarpEngine(
         const val SWAP_MIN_KBPS = 1_000L
         const val SWAP_MARGIN_KBPS = 300L
 
-        /** Below this an edge carries nothing usable and is never handed to the device. */
-        const val DEAD_KBPS = 100L
+        /** Below this an edge carries next to nothing and is never handed to the device. */
+        const val DEAD_KBPS = 8L
 
         /** WireGuard's first look: longer, and only a dead edge is swapped. */
         const val WARM_JUDGE_BYTES = 3_000_000
@@ -1742,7 +1745,7 @@ class WarpEngine(
         const val UNMEASURED_KBPS = 800L
 
         /** Tried in this order when no Cloudflare edge answers at all. */
-        val AUTO_FALLBACK = listOf(Protocol.Configs, Protocol.Psiphon, Protocol.Tor)
+        val AUTO_FALLBACK = listOf(Protocol.Psiphon, Protocol.Tor)
 
         /** Psiphon usually connects in 10–30 s; Tor through Snowflake can take two minutes. */
         const val PSIPHON_STARTUP_MS = 60_000L

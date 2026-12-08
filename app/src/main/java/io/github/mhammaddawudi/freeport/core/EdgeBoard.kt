@@ -82,6 +82,12 @@ class HttpEdgeBoard(
     override suspend fun fetch(protocol: Protocol, ipFamily: String, network: String, socksPort: Int): List<SharedEdge> =
         withContext(Dispatchers.IO) {
             val key = "$network.${protocol.id}.$ipFamily"
+            // The board refreshes its answer every quarter hour; asking again
+            // sooner only spends its daily request allowance.
+            saved.getString(key, null)
+                ?.takeIf { clock() - saved.getLong("$key.at", 0) < REFETCH_MS }
+                ?.let { kept -> runCatching { parse(kept) }.getOrNull() }
+                ?.let { return@withContext it }
             val fresh = runCatching {
                 val query = "p=${enc(protocol.id)}&ip=${enc(ipFamily)}&net=${enc(network)}"
                 val connection = URL("$baseUrl/v1/edges?$query").openConnection(proxyOf(socksPort)) as HttpURLConnection
@@ -107,6 +113,10 @@ class HttpEdgeBoard(
         }
 
     override suspend fun report(protocol: Protocol, ipFamily: String, network: String, edge: SharedEdge, socksPort: Int) {
+        val name = "$network.${protocol.id}.$ipFamily.${edge.endpoint.socket}"
+        val now = clock()
+        val last = reported.put(name, now)
+        if (last != null && now - last < REPORT_EVERY_MS) return
         withContext(Dispatchers.IO) {
             runCatching {
                 val body = JSONObject()
@@ -148,6 +158,15 @@ class HttpEdgeBoard(
 
         /** A kept list older than this says little about today's network. */
         private const val KEEP_MS = 3 * 24 * 60 * 60 * 1000L
+
+        /** How long a fetched answer is used before the board is asked again. */
+        private const val REFETCH_MS = 10 * 60 * 1000L
+
+        /** The board writes an edge at most once per half hour anyway. */
+        private const val REPORT_EVERY_MS = 30 * 60 * 1000L
+
+        /** When each edge was last shared, for the whole process. */
+        private val reported = java.util.concurrent.ConcurrentHashMap<String, Long>()
         private const val MAX_EDGES = 40
 
         /** Anything off Cloudflare's edge ranges is dropped, whatever the board says. */

@@ -63,6 +63,9 @@ class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
     @Volatile private var foreground = false
     private var activeNetwork: Network? = null
     private var networkWatch: ConnectivityManager.NetworkCallback? = null
+    /** The last real network the tunnel rode, kept across a loss, so a switch is seen. */
+    private var lastRide: Network? = null
+    private var switchJob: Job? = null
 
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(io.github.mhammaddawudi.freeport.data.Locales.wrap(base))
@@ -403,6 +406,17 @@ class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
                     CoreLog.info("[*] carrying the tunnel over a new network")
                 }
                 runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                val previous = lastRide
+                lastRide = network
+                // A different real network from the one the tunnel was built
+                // on: the tunnel is rebuilt on it, once the switch settles.
+                if (previous != null && previous != network) {
+                    switchJob?.cancel()
+                    switchJob = scope.launch {
+                        kotlinx.coroutines.delay(NETWORK_SETTLE_MS)
+                        app.engine.networkSwitched()
+                    }
+                }
             }
 
             override fun onLost(network: Network) {
@@ -496,6 +510,9 @@ class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
 
         /** WireGuard's own overhead leaves 1280 safe on every path, v6 included. */
         private const val PACKET_MTU = 1280
+
+        /** A switch often comes as several callbacks; the tunnel is rebuilt once they stop. */
+        private const val NETWORK_SETTLE_MS = 1_500L
         private const val TUN_V4 = "10.18.19.1"
         private const val TUN_V6 = "fd18:1900::1"
 
