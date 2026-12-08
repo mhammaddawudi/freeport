@@ -1686,8 +1686,11 @@ class WarpEngine(
         const val SWAP_MIN_KBPS = 1_000L
         const val SWAP_MARGIN_KBPS = 300L
 
-        /** Below this an edge carries next to nothing and is never handed to the device. */
-        const val DEAD_KBPS = 8L
+        /**
+         * Below this an edge is never handed to the device: at 16 KB/s an H2
+         * edge counted as connected while Telegram and Instagram never loaded.
+         */
+        const val DEAD_KBPS = 32L
 
         /** WireGuard's first look: longer, and only a dead edge is swapped. */
         const val WARM_JUDGE_BYTES = 3_000_000

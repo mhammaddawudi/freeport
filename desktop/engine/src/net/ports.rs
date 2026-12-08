@@ -53,8 +53,29 @@ const REACH_TIMEOUT: Duration = Duration::from_secs(6);
 /// Whether real data comes back from outside Cloudflare through the proxy
 /// on `port`: true as soon as any of [OUTSIDE] answers with an HTTP status line.
 pub async fn reaches(port: u16) -> bool {
+    let mut web = false;
     for (host, path) in OUTSIDE {
         if matches!(timeout(REACH_TIMEOUT, answers(port, host, path)).await, Ok(Ok(true))) {
+            web = true;
+            break;
+        }
+    }
+    web && reaches_telegram(port).await
+}
+
+/// Telegram's own data centres, by address: the app talks to these, not to
+/// telegram.org, and a filter can stall them while web pages still load.
+const TELEGRAM_DCS: [&str; 3] = ["149.154.167.51", "149.154.175.53", "91.108.56.130"];
+
+/// Whether a TCP connection to a Telegram data centre completes through the
+/// proxy: it grants the CONNECT only once the handshake with the DC is done.
+async fn reaches_telegram(port: u16) -> bool {
+    for dc in TELEGRAM_DCS {
+        let attempt = async {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
+            socks::connect(&mut stream, dc, 443).await
+        };
+        if matches!(timeout(REACH_TIMEOUT, attempt).await, Ok(Ok(()))) {
             return true;
         }
     }

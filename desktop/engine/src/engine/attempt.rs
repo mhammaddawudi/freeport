@@ -67,6 +67,8 @@ const JUDGE_BYTES: usize = 2_000_000;
 const JUDGE_WINDOW: Duration = Duration::from_millis(2_500);
 const DEAD_CHECK: Duration = Duration::from_secs(8);
 const UPLOAD_BYTES: usize = 384 * 1024;
+/// Below this an edge is never handed over, however long the search has been.
+const DEAD_KBPS: u64 = 32;
 
 /// Aborts a helper task when the attempt that started it ends.
 struct Helper(JoinHandle<()>);
@@ -741,6 +743,13 @@ impl Engine {
             "[*] {} delivers {} KB/s, first byte in {}ms",
             endpoint.socket(), measured.kbps, measured.first_byte_ms
         );
+        // A trickle is not a connection: at 16 KB/s an H2 edge counted as
+        // connected while Telegram and Instagram never loaded.
+        if measured.kbps < DEAD_KBPS && !self.settling.load(Ordering::SeqCst) {
+            self.slow.lock().insert(endpoint.socket());
+            self.cache.forget(settings.protocol, settings.ip_version);
+            return Some(Verdict::dead(format!("{} carries only {} KB/s, too little to use", endpoint.socket(), measured.kbps)));
+        }
         // The speed test is Cloudflare's own server; an edge can pass it and
         // still carry nothing to Telegram or Instagram.
         if !self.settling.load(Ordering::SeqCst) && !ports::reaches(port).await {

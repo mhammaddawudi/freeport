@@ -18,8 +18,17 @@ pub async fn connect(stream: &mut TcpStream, host: &str, port: u16) -> Result<()
     }
 
     let mut request = Vec::with_capacity(7 + host.len());
-    request.extend_from_slice(&[0x05, 0x01, 0x00, 0x03, host.len() as u8]);
-    request.extend_from_slice(host.as_bytes());
+    // An address goes as one, a name as a name for the proxy to resolve.
+    match host.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => {
+            request.extend_from_slice(&[0x05, 0x01, 0x00, 0x01]);
+            request.extend_from_slice(&ip.octets());
+        }
+        Err(_) => {
+            request.extend_from_slice(&[0x05, 0x01, 0x00, 0x03, host.len() as u8]);
+            request.extend_from_slice(host.as_bytes());
+        }
+    }
     request.extend_from_slice(&port.to_be_bytes());
     stream.write_all(&request).await?;
 

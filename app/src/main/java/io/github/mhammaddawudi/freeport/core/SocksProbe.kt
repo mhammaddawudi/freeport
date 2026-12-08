@@ -29,8 +29,15 @@ object SocksProbe {
             val greeting = ByteArray(2).also { input.readFully(it) }
             if (greeting[0] != 0x05.toByte() || greeting[1] != 0x00.toByte()) return@use false
 
-            val name = host.toByteArray(Charsets.US_ASCII)
-            output.write(byteArrayOf(0x05, 0x01, 0x00, 0x03, name.size.toByte()) + name + byteArrayOf(0x01, 0xBB.toByte()))
+            // An address goes as one, a name as a name for the proxy to resolve.
+            val octets = host.split('.').mapNotNull { it.toIntOrNull()?.takeIf { n -> n in 0..255 } }
+            val target = if (octets.size == 4) {
+                byteArrayOf(0x01) + octets.map { it.toByte() }.toByteArray()
+            } else {
+                val name = host.toByteArray(Charsets.US_ASCII)
+                byteArrayOf(0x03, name.size.toByte()) + name
+            }
+            output.write(byteArrayOf(0x05, 0x01, 0x00) + target + byteArrayOf(0x01, 0xBB.toByte()))
             val reply = ByteArray(4).also { input.readFully(it) }
             reply[1] == 0x00.toByte()
         }
@@ -54,7 +61,15 @@ object SocksProbe {
      * any of [OUTSIDE] answers with an HTTP status line. Blocking.
      */
     fun reaches(port: Int, timeoutMs: Int = REACH_TIMEOUT_MS): Boolean =
-        OUTSIDE.any { (host, path) -> answers(port, host, path, timeoutMs) }
+        OUTSIDE.any { (host, path) -> answers(port, host, path, timeoutMs) } &&
+            TELEGRAM_DCS.any { dc -> carries(port, dc, timeoutMs) }
+
+    /**
+     * Telegram's own data centres, by address: the app talks to these, not to
+     * telegram.org, and a filter can stall them while web pages still load.
+     * The proxy grants a CONNECT only once the TCP handshake with one is done.
+     */
+    private val TELEGRAM_DCS = listOf("149.154.167.51", "149.154.175.53", "91.108.56.130")
 
     private fun answers(port: Int, host: String, path: String, timeoutMs: Int): Boolean = runCatching {
         Socket().use { socket ->

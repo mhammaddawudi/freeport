@@ -33,6 +33,16 @@ class Tuner(
             else -> (known.kbps + kbps) / 2
         }
         store.put(key, "$blended,${clock()}")
+        // The outcome of the latest try, apart from the blended speed: a
+        // profile that carried last week and stalls now is stalled now.
+        store.put("$key#last", "${if (kbps == 0L) "fail" else "ok"},${clock()}")
+    }
+
+    /** Whether the latest try of [recipe] here failed, within the failure memory. */
+    private fun stalled(network: String, protocol: Protocol, recipe: Recipe): Boolean {
+        val parts = store.get("${key(network, protocol, recipe)}#last")?.split(',') ?: return false
+        val at = parts.getOrNull(1)?.toLongOrNull() ?: return false
+        return parts[0] == "fail" && clock() - at < FAILURE_TTL_MS
     }
 
     /** The recipe to connect [protocol] with on [network]. */
@@ -45,11 +55,13 @@ class Tuner(
         // Lighter obfuscation is only worth a look once the protocol is known
         // to get through here; before that it is the likeliest to be blocked.
         val works = best != null && best.value!!.kbps > 0
-        if (!works) {
-            // Nothing has carried yet on this network: the disguise steps up
-            // one level after each failure, never down.
-            val steps = ladder(protocol, preferred)
-            return steps.firstOrNull { read(key(network, protocol, it))?.kbps != 0L } ?: steps.first()
+        // Nothing has carried yet on this network, or the profile in use just
+        // stalled: the disguise steps up one level after each failure, never
+        // down, and stays on the first level whose latest try got through.
+        val steps = ladder(protocol, preferred)
+        if (!works || stalled(network, protocol, steps.first())) {
+            return steps.firstOrNull { !stalled(network, protocol, it) && read(key(network, protocol, it))?.kbps != 0L }
+                ?: steps.first()
         }
         val open = if (works) tries else tries.filter { it.noize == tries.first().noize }
         return open.firstOrNull { measured[it] == null } ?: best?.key?.takeIf { works } ?: tries.first()

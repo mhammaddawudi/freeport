@@ -120,6 +120,9 @@ pub struct Tuner {
     file: Option<PathBuf>,
     /// "protocol/noize" → (KB/s, when measured, seconds since the epoch).
     known: Mutex<HashMap<String, (u64, u64)>>,
+    /// The latest try of each recipe, apart from the blended speed: (failed, when).
+    /// A profile that carried last week and stalls now is stalled now.
+    last: Mutex<HashMap<String, (bool, u64)>>,
 }
 
 impl Tuner {
@@ -131,7 +134,7 @@ impl Tuner {
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        Tuner { file, known: Mutex::new(known) }
+        Tuner { file, known: Mutex::new(known), last: Mutex::new(HashMap::new()) }
     }
 
     /// Folds a measured speed in; zero records a failure, which halves a
@@ -152,7 +155,13 @@ impl Tuner {
             Some(known) if kbps == 0 => known / 2,
             Some(known) => (known + kbps) / 2,
         };
+        self.last.lock().insert(key.clone(), (kbps == 0, at));
         self.known.lock().insert(key, (blended, at));
+    }
+
+    /// Whether the latest try of `recipe` failed, within the failure memory.
+    fn stalled(&self, protocol: Protocol, recipe: Recipe, at: u64) -> bool {
+        self.last.lock().get(&key(protocol, recipe)).is_some_and(|(failed, when)| *failed && at.saturating_sub(*when) < FAILURE_TTL_SECS)
     }
 
     pub fn recipe_for(&self, protocol: Protocol, preferred: Noize) -> Recipe {
@@ -169,14 +178,16 @@ impl Tuner {
         // Lighter obfuscation is only worth a look once the protocol is known
         // to get through here; before that it is the likeliest to be blocked.
         let works = best.is_some_and(|(_, k)| k > 0);
-        if !works {
-            // Nothing has carried yet on this network: the disguise steps up
-            // one level after each failure, never down.
-            let ladder = ladder(protocol, preferred);
-            if let Some(next) = ladder.iter().find(|r| self.read(&key(protocol, **r), at) != Some(0)) {
-                return *next;
-            }
-            return ladder[0];
+        // Nothing has carried yet on this network, or the profile in use just
+        // stalled: the disguise steps up one level after each failure, never
+        // down, and stays on the first level whose latest try got through.
+        let ladder = ladder(protocol, preferred);
+        if !works || self.stalled(protocol, ladder[0], at) {
+            return ladder
+                .iter()
+                .find(|r| !self.stalled(protocol, **r, at) && self.read(&key(protocol, **r), at) != Some(0))
+                .copied()
+                .unwrap_or(ladder[0]);
         }
         measured
             .iter()
@@ -273,6 +284,17 @@ mod tests {
         assert_eq!(steps[2], Recipe { noize: Noize::Firewall, masque_mtu: NARROW_H2_MTU, fragment: true });
         assert_eq!(steps[3], plain(Noize::Gfw));
         assert!(steps.iter().all(|r| strength(r.noize) >= strength(Noize::Firewall)));
+    }
+
+    #[test]
+    fn a_profile_that_carried_before_still_steps_up_once_it_stalls() {
+        let tuner = Tuner::default();
+        let p = Protocol::WireGuard;
+        tuner.record_at(p, plain(Noize::Amnezia), 900, 10);
+        tuner.record_at(p, plain(Noize::Amnezia), 0, 20);
+        assert_eq!(tuner.recipe_at(p, Noize::Amnezia, 20), plain(Noize::Balanced));
+        tuner.record_at(p, plain(Noize::Balanced), 700, 30);
+        assert_eq!(tuner.recipe_at(p, Noize::Amnezia, 30), plain(Noize::Balanced));
     }
 
     #[test]

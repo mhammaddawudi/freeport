@@ -35,6 +35,15 @@ class TunerTest {
     }
 
     @Test
+    fun `a profile that carried before still steps up once it stalls`() {
+        tuner.record("m", Protocol.WireGuard, Recipe(NoizeProfile.Amnezia), 900)
+        tuner.record("m", Protocol.WireGuard, Recipe(NoizeProfile.Amnezia), 0)
+        assertEquals(Recipe(NoizeProfile.Balanced), tuner.recipeFor("m", Protocol.WireGuard, NoizeProfile.Amnezia))
+        tuner.record("m", Protocol.WireGuard, Recipe(NoizeProfile.Balanced), 700)
+        assertEquals(Recipe(NoizeProfile.Balanced), tuner.recipeFor("m", Protocol.WireGuard, NoizeProfile.Amnezia))
+    }
+
+    @Test
     fun `a stalled wireguard steps up its disguise and keeps what worked`() {
         tuner.record("m", Protocol.WireGuard, Recipe(NoizeProfile.Amnezia), 0)
         assertEquals(Recipe(NoizeProfile.Balanced), tuner.recipeFor("m", Protocol.WireGuard, NoizeProfile.Amnezia))
