@@ -356,17 +356,34 @@ i[data-glyph] { display: inline-flex; width: 20px; height: 20px; flex: none; }
 #v2-screen-menu.dots { width: 38px; height: 38px; border: 1px solid var(--hairline); }
 
 /* The tab's own connect bar: green while a V2Ray session is up. */
-.v2-bar { position: fixed; left: 18px; right: 18px; bottom: 84px; z-index: 1; display: flex; align-items: center; gap: 12px;
-  padding: 10px 10px 10px 16px; border-radius: 24px; background: var(--raised); box-shadow: var(--shadow), inset 0 0 0 1px var(--hairline);
+.v2-bar { position: fixed; left: 18px; right: 18px; bottom: 82px; z-index: 1; height: 72px; pointer-events: none; }
+.v2-pill { position: absolute; inset: 8px 0 8px 0; display: flex; align-items: center; gap: 12px; pointer-events: auto;
+  padding-inline: 18px 46px; margin-inline-end: 36px; border-radius: 999px;
+  background: var(--raised); box-shadow: var(--shadow), inset 0 0 0 1px var(--hairline);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); transition: background 0.3s, box-shadow 0.3s; }
 .v2-bar .title { font-size: 14px; }
 .v2-bar .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .v2-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--faint); transition: background 0.3s; }
+.v2-bar.busy .v2-pill { background: color-mix(in srgb, var(--amber) 10%, var(--raised)); box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent); }
 .v2-bar.busy .v2-dot { background: var(--amber); }
-.v2-bar.connected { background: color-mix(in srgb, var(--mint) 16%, var(--raised)); box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--mint) 55%, transparent); }
+.v2-bar.connected .v2-pill { background: color-mix(in srgb, var(--mint) 12%, var(--raised)); box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--mint) 45%, transparent); }
 .v2-bar.connected .v2-dot { background: var(--mint); box-shadow: 0 0 10px var(--mint); }
-.v2-connect { flex: none; min-width: 104px; padding: 11px 18px; border-radius: 16px; font-weight: 700; color: var(--pill-ink); background: var(--ink); transition: background 0.3s, color 0.3s; }
-.v2-connect.on { background: var(--mint); color: #08140d; }
+/* The round power button at the bar's end, as on Android. */
+.v2-connect { position: absolute; inset-inline-end: 0; top: 0; width: 72px; height: 72px; border-radius: 50%; pointer-events: auto;
+  display: grid; place-items: center; color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, var(--raised));
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35), inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 40%, var(--raised));
+  transition: background 0.3s, color 0.3s, box-shadow 0.3s, transform 0.15s; }
+.v2-connect:hover { transform: scale(1.04); }
+.v2-connect:active { transform: scale(0.96); }
+.v2-connect i { width: 28px; height: 28px; position: relative; }
+.v2-connect.busy { color: var(--amber); background: color-mix(in srgb, var(--amber) 20%, var(--raised));
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35), inset 0 0 0 1.5px color-mix(in srgb, var(--amber) 60%, var(--raised)); }
+.v2-connect.on { color: var(--void); background: var(--mint);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35), 0 0 22px color-mix(in srgb, var(--mint) 45%, transparent), inset 0 0 0 1.5px color-mix(in srgb, var(--mint) 70%, #fff); }
+.v2-ring { position: absolute; inset: 3px; border-radius: 50%; border: 2.5px solid transparent; }
+.v2-connect.busy .v2-ring { border-top-color: var(--amber); animation: v2-spin 0.9s linear infinite; }
+@keyframes v2-spin { to { transform: rotate(360deg); } }
 
 /* Popover menus and dialogs. */
 .menu { position: fixed; z-index: 5; min-width: 200px; max-width: 280px; padding: 6px; border-radius: 16px;

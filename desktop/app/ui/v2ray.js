@@ -425,8 +425,10 @@ const V2ray = (() => {
     if (connected && status.latency_ms != null) parts.push(ltr(`${status.latency_ms} ms`));
     el("v2-bar-detail").textContent = mine ? parts.join(" · ") : view.page === "mine" ? t("configs_auto_desc") : t("configs_public_how");
     const button = el("v2-connect");
-    button.textContent = connected ? t("disconnect") : busy ? t("configs_cancel") : t("connect");
+    button.setAttribute("aria-label", connected ? t("disconnect") : busy ? t("configs_cancel") : t("connect"));
+    button.title = button.getAttribute("aria-label");
     button.classList.toggle("on", connected);
+    button.classList.toggle("busy", busy);
   }
 
   async function press() {
