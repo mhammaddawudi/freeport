@@ -16,6 +16,24 @@ pub fn fingerprint() -> Option<String> {
     Some(found.iter().map(|(name, ip)| format!("{name}={ip}")).collect::<Vec<_>>().join(","))
 }
 
+/// A stable name for the network this computer is on: each real interface
+/// with its /24, so a new address from the same router keeps the name.
+/// Empty when the interfaces cannot be read.
+pub fn network_id() -> String {
+    let Some(mut found) = platform::addresses() else { return String::new() };
+    found.retain(|(name, ip)| is_real(name, *ip));
+    let mut nets: Vec<String> = found
+        .iter()
+        .map(|(name, ip)| {
+            let o = ip.octets();
+            format!("{name}@{}.{}.{}", o[0], o[1], o[2])
+        })
+        .collect();
+    nets.sort();
+    nets.dedup();
+    nets.join(",")
+}
+
 /// The TUN interface Freeport starts lives in 172.19.0.0/30.
 fn is_real(name: &str, ip: std::net::Ipv4Addr) -> bool {
     const VIRTUAL: [&str; 9] = ["lo", "utun", "tun", "awdl", "llw", "bridge", "anpi", "ap", "gif"];

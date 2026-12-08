@@ -444,6 +444,11 @@ impl Engine {
         via_auto: bool,
     ) -> Outcome {
         let outcome = self.open_tunnel(identity, endpoint, settings, startup, via_auto).await;
+        // The edge answered and then nothing came through: counted against
+        // this disguise on this network, so the next try steps it up.
+        if !outcome.connected && !outcome.rotate && !refused(&outcome.reason) {
+            self.tuner.record(settings.protocol, tuner::Recipe::of(settings), 0);
+        }
         // An edge that refuses the tunnel outright (an H2 edge answering
         // CONNECT-IP with an error status) will refuse it again; skip it.
         if !outcome.connected && refused(&outcome.reason) {

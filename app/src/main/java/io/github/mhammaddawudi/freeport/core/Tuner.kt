@@ -45,6 +45,12 @@ class Tuner(
         // Lighter obfuscation is only worth a look once the protocol is known
         // to get through here; before that it is the likeliest to be blocked.
         val works = best != null && best.value!!.kbps > 0
+        if (!works) {
+            // Nothing has carried yet on this network: the disguise steps up
+            // one level after each failure, never down.
+            val steps = ladder(protocol, preferred)
+            return steps.firstOrNull { read(key(network, protocol, it))?.kbps != 0L } ?: steps.first()
+        }
         val open = if (works) tries else tries.filter { it.noize == tries.first().noize }
         return open.firstOrNull { measured[it] == null } ?: best?.key?.takeIf { works } ?: tries.first()
     }
@@ -54,7 +60,7 @@ class Tuner(
      * has not been measured. Automatic ranks what answered its scan by this.
      */
     fun speedOf(network: String, protocol: Protocol): Long? =
-        protocol.noizeProfiles.flatMap { recipes(protocol, it) }.toSet()
+        everyRecipe(protocol)
             .mapNotNull { read(key(network, protocol, it))?.kbps }.maxOrNull()
 
     /**
@@ -64,7 +70,7 @@ class Tuner(
      */
     fun recentSpeedOf(network: String, protocol: Protocol, withinMs: Long = RECENT_MS): Long? {
         val now = clock()
-        return protocol.noizeProfiles.flatMap { recipes(protocol, it) }.toSet()
+        return everyRecipe(protocol)
             .mapNotNull { read(key(network, protocol, it))?.takeIf { entry -> now - entry.at < withinMs }?.kbps }
             .maxOrNull()
     }
@@ -110,6 +116,47 @@ class Tuner(
             val split = if (protocol == Protocol.MasqueH2) listOf(Recipe(first, fragment = true)) else emptyList()
             return noizes.map { Recipe(it) } + wide + split
         }
+
+        /** Smaller MASQUE packets, for paths that drop full-size ones after the handshake. */
+        const val NARROW_H3_MTU = 1200
+        const val NARROW_H2_MTU = 1280
+
+        /** Disguises from lightest to heaviest; a step up is only ever to a heavier one. */
+        private val STRENGTH = listOf(
+            NoizeProfile.Off, NoizeProfile.Light, NoizeProfile.Amnezia, NoizeProfile.Balanced,
+            NoizeProfile.Firewall, NoizeProfile.Aggressive, NoizeProfile.Gfw,
+        )
+
+        private fun strength(noize: NoizeProfile) = STRENGTH.indexOf(noize).coerceAtLeast(0)
+
+        /**
+         * What to try, in order, when the profile in use gets through the
+         * handshake and then carries nothing: heavier disguises, a split
+         * ClientHello for HTTP/2, and smaller packets for MASQUE.
+         */
+        fun ladder(protocol: Protocol, preferred: NoizeProfile): List<Recipe> {
+            val profiles = protocol.noizeProfiles
+            if (profiles.isEmpty()) return listOf(Recipe(preferred))
+            val first = if (preferred in profiles) preferred else profiles.first()
+            val split = protocol == Protocol.MasqueH2
+            val narrow = when (protocol) {
+                Protocol.MasqueH2 -> NARROW_H2_MTU
+                Protocol.MasqueH3 -> NARROW_H3_MTU
+                else -> 0
+            }
+            val heavier = profiles.filter { strength(it) > strength(first) }.sortedBy { strength(it) }
+            return (listOf(first) + heavier).flatMap { noize ->
+                listOfNotNull(
+                    Recipe(noize),
+                    if (split) Recipe(noize, fragment = true) else null,
+                    if (narrow > 0) Recipe(noize, narrow, fragment = split) else null,
+                )
+            }
+        }
+
+        /** Everything the tuner may have measured for [protocol]. */
+        private fun everyRecipe(protocol: Protocol): Set<Recipe> =
+            protocol.noizeProfiles.flatMap { recipes(protocol, it) + ladder(protocol, it) }.toSet()
 
         private const val TTL_MS = 7L * 24 * 60 * 60 * 1000
 

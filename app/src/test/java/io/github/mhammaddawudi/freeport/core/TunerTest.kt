@@ -26,7 +26,24 @@ class TunerTest {
         tuner.record("m43211", Protocol.MasqueH2, Recipe(NoizeProfile.Firewall), 0)
         assertEquals(Recipe(NoizeProfile.Firewall, fragment = true), tuner.recipeFor("m43211", Protocol.MasqueH2, NoizeProfile.Firewall))
         tuner.record("m43211", Protocol.MasqueH2, Recipe(NoizeProfile.Firewall, fragment = true), 0)
-        assertEquals(Recipe(NoizeProfile.Firewall), tuner.recipeFor("m43211", Protocol.MasqueH2, NoizeProfile.Firewall))
+        assertEquals(
+            Recipe(NoizeProfile.Firewall, Tuner.NARROW_H2_MTU, fragment = true),
+            tuner.recipeFor("m43211", Protocol.MasqueH2, NoizeProfile.Firewall),
+        )
+        tuner.record("m43211", Protocol.MasqueH2, Recipe(NoizeProfile.Firewall, Tuner.NARROW_H2_MTU, fragment = true), 0)
+        assertEquals(Recipe(NoizeProfile.Gfw), tuner.recipeFor("m43211", Protocol.MasqueH2, NoizeProfile.Firewall))
+    }
+
+    @Test
+    fun `a stalled wireguard steps up its disguise and keeps what worked`() {
+        tuner.record("m", Protocol.WireGuard, Recipe(NoizeProfile.Amnezia), 0)
+        assertEquals(Recipe(NoizeProfile.Balanced), tuner.recipeFor("m", Protocol.WireGuard, NoizeProfile.Amnezia))
+        tuner.record("m", Protocol.WireGuard, Recipe(NoizeProfile.Balanced), 0)
+        assertEquals(Recipe(NoizeProfile.Aggressive), tuner.recipeFor("m", Protocol.WireGuard, NoizeProfile.Amnezia))
+        tuner.record("m", Protocol.WireGuard, Recipe(NoizeProfile.Aggressive), 600)
+        assertEquals(Recipe(NoizeProfile.Aggressive), tuner.recipeFor("m", Protocol.WireGuard, NoizeProfile.Amnezia))
+        // Another network starts again from the lightest disguise.
+        assertEquals(Recipe(NoizeProfile.Amnezia), tuner.recipeFor("other", Protocol.WireGuard, NoizeProfile.Amnezia))
     }
 
     @Test

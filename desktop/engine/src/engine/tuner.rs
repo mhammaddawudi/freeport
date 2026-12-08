@@ -23,6 +23,15 @@ const FAILURE_TTL_SECS: u64 = 6 * 3600;
 const EXPLORE: [Noize; 2] = [Noize::Off, Noize::Light];
 /// A larger MASQUE packet for HTTP/3: less overhead where the path carries it.
 pub const WIDE_H3_MTU: u16 = 1350;
+/// Smaller MASQUE packets, for paths that drop full-size ones after the handshake.
+pub const NARROW_H3_MTU: u16 = 1200;
+pub const NARROW_H2_MTU: u16 = 1280;
+/// Disguises from lightest to heaviest; a step up is only ever to a heavier one.
+const STRENGTH: [Noize; 7] = [Noize::Off, Noize::Light, Noize::Amnezia, Noize::Balanced, Noize::Firewall, Noize::Aggressive, Noize::Gfw];
+
+fn strength(noize: Noize) -> usize {
+    STRENGTH.iter().position(|n| *n == noize).unwrap_or(0)
+}
 
 /// One combination of per-tunnel settings, measured on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +84,35 @@ pub fn recipes(protocol: Protocol, preferred: Noize) -> Vec<Recipe> {
         all.push(Recipe { noize: first, masque_mtu: 0, fragment: true });
     }
     all
+}
+
+/// What to try, in order, when the profile in use gets through the handshake
+/// and then carries nothing: heavier disguises, a split ClientHello for
+/// HTTP/2, and smaller packets for MASQUE.
+pub fn ladder(protocol: Protocol, preferred: Noize) -> Vec<Recipe> {
+    let choices = protocol.noize_choices();
+    let first = if choices.contains(&preferred) { preferred } else { choices[0] };
+    let split = protocol == Protocol::MasqueH2;
+    let narrow = match protocol {
+        Protocol::MasqueH2 => NARROW_H2_MTU,
+        Protocol::MasqueH3 => NARROW_H3_MTU,
+        _ => 0,
+    };
+    let mut heavier: Vec<Noize> = choices.iter().copied().filter(|n| strength(*n) > strength(first)).collect();
+    heavier.sort_by_key(|n| strength(*n));
+    let mut steps = vec![Recipe::plain(first)];
+    for noize in std::iter::once(first).chain(heavier) {
+        if noize != first {
+            steps.push(Recipe::plain(noize));
+        }
+        if split {
+            steps.push(Recipe { noize, masque_mtu: 0, fragment: true });
+        }
+        if narrow > 0 {
+            steps.push(Recipe { noize, masque_mtu: narrow, fragment: split });
+        }
+    }
+    steps
 }
 
 #[derive(Default)]
@@ -131,6 +169,15 @@ impl Tuner {
         // Lighter obfuscation is only worth a look once the protocol is known
         // to get through here; before that it is the likeliest to be blocked.
         let works = best.is_some_and(|(_, k)| k > 0);
+        if !works {
+            // Nothing has carried yet on this network: the disguise steps up
+            // one level after each failure, never down.
+            let ladder = ladder(protocol, preferred);
+            if let Some(next) = ladder.iter().find(|r| self.read(&key(protocol, **r), at) != Some(0)) {
+                return *next;
+            }
+            return ladder[0];
+        }
         measured
             .iter()
             .filter(|(r, _)| works || r.noize == tries[0].noize)
@@ -143,7 +190,7 @@ impl Tuner {
     /// The best speed measured for `protocol`, any profile; None when never measured.
     pub fn measured(&self, protocol: Protocol) -> Option<u64> {
         let at = now();
-        protocol.noize_choices().iter().flat_map(|n| recipes(protocol, *n)).filter_map(|r| self.read(&key(protocol, r), at)).max()
+        every_recipe(protocol).into_iter().filter_map(|r| self.read(&key(protocol, r), at)).max()
     }
 
     /// What Automatic expects of `protocol`: its measured best, or a prior.
@@ -152,10 +199,8 @@ impl Tuner {
     }
 
     fn expected_at(&self, protocol: Protocol, at: u64) -> u64 {
-        protocol
-            .noize_choices()
-            .iter()
-            .flat_map(|n| recipes(protocol, *n))
+        every_recipe(protocol)
+            .into_iter()
             .filter_map(|r| self.read(&key(protocol, r), at))
             .max()
             .unwrap_or(if protocol == Protocol::WireGuard { UNMEASURED_WARM_KBPS } else { UNMEASURED_KBPS })
@@ -168,8 +213,16 @@ impl Tuner {
     }
 }
 
+/// Everything the tuner may have measured for `protocol`.
+fn every_recipe(protocol: Protocol) -> Vec<Recipe> {
+    let mut all: Vec<Recipe> = protocol.noize_choices().iter().flat_map(|n| recipes(protocol, *n).into_iter().chain(ladder(protocol, *n))).collect();
+    all.dedup();
+    all
+}
+
+/// Kept per network: what gets through on one Wi-Fi is blocked on another.
 fn key(protocol: Protocol, recipe: Recipe) -> String {
-    format!("{}/{}", protocol.name(), recipe.id())
+    format!("{}|{}/{}", crate::net::netwatch::network_id(), protocol.name(), recipe.id())
 }
 
 fn now() -> u64 {
@@ -200,6 +253,29 @@ mod tests {
     }
 
     #[test]
+    fn a_stalled_wireguard_steps_up_its_disguise_and_keeps_what_worked() {
+        let tuner = Tuner::default();
+        let p = Protocol::WireGuard;
+        assert_eq!(tuner.recipe_at(p, Noize::Amnezia, 10), plain(Noize::Amnezia));
+        tuner.record_at(p, plain(Noize::Amnezia), 0, 10);
+        assert_eq!(tuner.recipe_at(p, Noize::Amnezia, 10), plain(Noize::Balanced));
+        tuner.record_at(p, plain(Noize::Balanced), 0, 10);
+        assert_eq!(tuner.recipe_at(p, Noize::Amnezia, 10), plain(Noize::Aggressive));
+        tuner.record_at(p, plain(Noize::Aggressive), 600, 10);
+        assert_eq!(tuner.recipe_at(p, Noize::Amnezia, 10), plain(Noize::Aggressive));
+    }
+
+    #[test]
+    fn a_stalled_http2_tries_a_split_hello_heavier_disguise_and_smaller_packets() {
+        let steps = ladder(Protocol::MasqueH2, Noize::Firewall);
+        assert_eq!(steps[0], plain(Noize::Firewall));
+        assert_eq!(steps[1], Recipe { noize: Noize::Firewall, masque_mtu: 0, fragment: true });
+        assert_eq!(steps[2], Recipe { noize: Noize::Firewall, masque_mtu: NARROW_H2_MTU, fragment: true });
+        assert_eq!(steps[3], plain(Noize::Gfw));
+        assert!(steps.iter().all(|r| strength(r.noize) >= strength(Noize::Firewall)));
+    }
+
+    #[test]
     fn wireguard_keeps_its_disguise() {
         let tuner = Tuner::default();
         tuner.record_at(Protocol::WireGuard, plain(Noize::Amnezia), 300, 10);
@@ -213,7 +289,8 @@ mod tests {
         let split = Recipe { noize: Noize::Firewall, masque_mtu: 0, fragment: true };
         assert_eq!(tuner.recipe_at(Protocol::MasqueH2, Noize::Firewall, 10), split);
         tuner.record_at(Protocol::MasqueH2, split, 0, 10);
-        assert_eq!(tuner.recipe_at(Protocol::MasqueH2, Noize::Firewall, 10), plain(Noize::Firewall));
+        let narrow = Recipe { noize: Noize::Firewall, masque_mtu: NARROW_H2_MTU, fragment: true };
+        assert_eq!(tuner.recipe_at(Protocol::MasqueH2, Noize::Firewall, 10), narrow);
     }
 
     #[test]
