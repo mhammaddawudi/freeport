@@ -12,7 +12,7 @@ use tokio::time::timeout;
 use super::board::{self, SharedEdge, SLOW_KBPS};
 use super::core::CoreJob;
 use super::health::Watch;
-use super::{tuner, Engine, Outcome, Phase, Status};
+use super::{tuner, upgrade, Engine, Outcome, Phase, Status};
 use crate::model::{self, Protocol};
 use crate::net::{exit, ports};
 use crate::settings::Settings;
@@ -83,6 +83,9 @@ impl Engine {
         self.update(|status| {
             *status = Status { phase: Phase::Preparing, protocol: Some(protocol), ..Status::default() }
         });
+        if let Some(outcome) = self.open_upgrade().await {
+            return outcome;
+        }
         if protocol == Protocol::Auto {
             return self.attempt_auto(settings).await;
         }
@@ -618,6 +621,7 @@ impl Engine {
         if let (Some(endpoint), false) = (endpoint, pinned) {
             // Speed is checked before the proxy is handed over, so a slow
             // edge is swapped while the status still says connecting.
+            self.judged_kbps.store(u64::MAX, Ordering::SeqCst);
             if let Some(verdict) = self.judge(settings, endpoint, inner).await {
                 return Outcome { reason: verdict.reason, held: Duration::ZERO, connected: false, rotate: !verdict.dead };
             }
@@ -644,6 +648,15 @@ impl Engine {
         let _warm = Helper(tokio::spawn(self.clone().warm_configs(inner)));
         let _scout = (endpoint.is_some() && !pinned)
             .then(|| Helper(tokio::spawn(self.clone().scout(settings.clone(), endpoint.unwrap(), inner))));
+        let kbps = self.judged_kbps.load(Ordering::SeqCst);
+        let via_auto = self.status.borrow().via_auto;
+        let _upgrade = match endpoint {
+            Some(current) if !pinned && kbps < SLOW_KBPS && self.may_upgrade() => {
+                log::info!(target: "freeport", "[*] connected on a slow edge ({kbps} KB/s); looking for a faster one in the background");
+                Some(Helper(tokio::spawn(self.clone().look_for_upgrade(settings.clone(), current, kbps, via_auto))))
+            }
+            _ => None,
+        };
 
         let mut watch = Watch::new(inner, relayed);
         let reason = loop {
@@ -654,7 +667,11 @@ impl Engine {
             if let Some(reason) = self.check_health(&mut watch).await {
                 break reason;
             }
+            if self.upgrade_to.lock().is_some() {
+                break upgrade::UPGRADE_READY.to_string();
+            }
         };
+        let upgrading = reason == upgrade::UPGRADE_READY;
         let held = since.elapsed();
         let tunnel_died = job.is_finished() || reason == super::health::TUNNEL_STOPPED;
         if let (Some(endpoint), true) = (endpoint, held < super::STABLE && tunnel_died) {
@@ -675,7 +692,18 @@ impl Engine {
         if relayed.is_some() {
             self.relay.stop().await;
         }
-        Outcome { reason, held, connected: true, rotate: false }
+        // A swap onto a faster edge goes straight to the next attempt.
+        Outcome { reason, held, connected: true, rotate: upgrading }
+    }
+
+    /// Opens the faster edge found during the last session, if there is one.
+    async fn open_upgrade(self: &Arc<Self>) -> Option<Outcome> {
+        let found = self.upgrade_to.lock().take()?;
+        self.upgrades.fetch_add(1, Ordering::SeqCst);
+        let identity = self.core.identity(found.settings.protocol).await.ok()?;
+        self.core.apply_environment(&found.settings);
+        let outcome = self.try_remembered(identity, found.endpoint, &found.settings, found.via_auto).await;
+        (outcome.connected || outcome.rotate).then_some(outcome)
     }
 
     /// Starts Psiphon behind the tunnel when region unlock is on, and returns
@@ -725,6 +753,7 @@ impl Engine {
             let _ = board::fetch(protocol, ip, Some(port)).await;
         });
         self.tuner.record(settings.protocol, tuner::Recipe::of(&settings), measured.kbps);
+        self.judged_kbps.store(measured.kbps, Ordering::SeqCst);
         // Automatic keeps what it found: the person should not wait through
         // another search, and the scout swaps in a faster edge later.
         if self.settling.load(Ordering::SeqCst) {
@@ -747,17 +776,9 @@ impl Engine {
                 settings.protocol.name(), measured.kbps
             )));
         }
-        if measured.kbps >= SLOW_KBPS {
-            return None;
-        }
-        let mut best = self.best_slow.lock();
-        if best.as_ref().map_or(true, |b| measured.kbps > b.kbps) {
-            *best = Some(SlowEdge { settings: settings.clone(), endpoint, kbps: measured.kbps, via_auto: false });
-        }
-        drop(best);
-        self.slow.lock().insert(endpoint.socket());
-        self.cache.forget(protocol, ip);
-        Some(Verdict::slow(format!("{} carries only {} KB/s, trying another edge", endpoint.socket(), measured.kbps)))
+        // A slow edge is handed over at once: connected beats waiting
+        // through a search. A faster one is looked for in the background.
+        None
     }
 
     async fn start_relay(&self, settings: &Settings, inner: u16) -> Result<Option<u16>, String> {

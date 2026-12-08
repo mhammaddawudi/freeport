@@ -6,6 +6,7 @@ mod attempt;
 mod board;
 mod cache;
 mod scout;
+mod upgrade;
 mod core;
 mod health;
 mod probe;
@@ -118,6 +119,13 @@ pub struct Engine {
     /// Set while Automatic still has another found edge to compare: a slow
     /// edge then makes way for it at once, without a new search.
     pub(crate) auto_has_more: std::sync::atomic::AtomicBool,
+    /// A faster edge found while a slow one carries the session; the next
+    /// attempt opens it first.
+    pub(crate) upgrade_to: Mutex<Option<upgrade::Upgrade>>,
+    /// Swaps onto a faster edge this session.
+    pub(crate) upgrades: std::sync::atomic::AtomicU32,
+    /// What the last judged edge carried, in KB/s.
+    pub(crate) judged_kbps: std::sync::atomic::AtomicU64,
     /// Protocols that answered Automatic's scan this session but carried
     /// nothing; the next round tries them last.
     pub(crate) benched: Mutex<Vec<crate::model::Protocol>>,
@@ -144,6 +152,9 @@ impl Engine {
             best_slow: Mutex::new(None),
             settling: Default::default(),
             auto_has_more: Default::default(),
+            upgrade_to: Mutex::new(None),
+            upgrades: Default::default(),
+            judged_kbps: Default::default(),
             benched: Mutex::new(Vec::new()),
             reach: Mutex::new(Default::default()),
             probing: Default::default(),
@@ -260,6 +271,8 @@ impl Engine {
         self.slow.lock().clear();
         *self.best_slow.lock() = None;
         self.benched.lock().clear();
+        *self.upgrade_to.lock() = None;
+        self.upgrades.store(0, std::sync::atomic::Ordering::SeqCst);
         loop {
             let alternatives = chosen.protocol.alternatives();
             let current = match fallback {
