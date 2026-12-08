@@ -61,6 +61,8 @@ pub struct Status {
     pub claude: Option<ClaudeReach>,
     /// Round trips through the whole session, newest last.
     pub latency: Vec<u64>,
+    /// The V2Ray config carrying the session, by the name the V2Ray tab shows.
+    pub config: Option<String>,
 }
 
 impl Default for Status {
@@ -75,6 +77,7 @@ impl Default for Status {
             exit: None,
             claude: None,
             latency: Vec::new(),
+            config: None,
         }
     }
 }
@@ -103,6 +106,7 @@ pub struct Engine {
     pub(crate) relay: Relay,
     pub(crate) tor: tor::Tor,
     pub(crate) configs: configs::Configs,
+    pub(crate) mine: configs::mine::Mine,
     /// Edges found too slow for video this session; scans and the shared
     /// list skip them.
     pub(crate) slow: Mutex<std::collections::HashSet<std::net::SocketAddr>>,
@@ -135,6 +139,7 @@ impl Engine {
             relay: Relay::default(),
             tor: tor::Tor::default(),
             configs: configs::Configs::default(),
+            mine: if cfg!(test) { configs::mine::Mine::default() } else { configs::mine::Mine::load() },
             slow: Mutex::new(Default::default()),
             best_slow: Mutex::new(None),
             settling: Default::default(),
@@ -184,6 +189,16 @@ impl Engine {
         }
     }
 
+    /// The person's own configs, for the V2Ray tab.
+    pub fn mine(&self) -> &configs::mine::Mine {
+        &self.mine
+    }
+
+    /// The public pool as the V2Ray tab lists it.
+    pub fn public_configs(&self) -> Vec<configs::names::Listed> {
+        self.configs.listing()
+    }
+
     pub fn watch(&self) -> watch::Receiver<Status> {
         self.status.subscribe()
     }
@@ -230,6 +245,7 @@ impl Engine {
         self.relay.stop().await;
         self.tor.stop().await;
         self.configs.stop().await;
+        self.mine.stop().await;
         self.front.point_at(0);
         self.status.send_replace(Status::default());
     }

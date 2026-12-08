@@ -8,6 +8,8 @@
 
 mod feed;
 mod link;
+pub mod mine;
+pub mod names;
 mod pool;
 mod tester;
 mod xray;
@@ -182,6 +184,19 @@ impl Configs {
 
     pub fn is_alive(&self) -> bool {
         self.running.lock().as_mut().is_some_and(xray::Running::is_alive)
+    }
+
+    /// The pool as the window lists it, best first, under the app's own names.
+    pub fn listing(&self) -> Vec<names::Listed> {
+        self.pool.listing()
+    }
+
+    /// The config carrying the session, by its public name.
+    pub fn active_name(&self) -> Option<String> {
+        let (link, _) = self.current.lock().clone()?;
+        let key = link.key();
+        let index = self.pool.candidates().iter().position(|(l, _)| l.key() == key).unwrap_or(0);
+        Some(names::public_name(index))
     }
 
     pub async fn stop(&self) {

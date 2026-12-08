@@ -525,6 +525,7 @@ impl Engine {
         let started = match protocol {
             Protocol::Tor => self.tor.start(port, TOR_STARTUP).await,
             Protocol::Configs => self.start_configs(port, if via_auto { CONFIGS_AUTO_STARTUP } else { CONFIGS_STARTUP }).await,
+            Protocol::Mine => self.mine.start(port, CONFIGS_STARTUP).await,
             _ => {
                 let country = if settings.region_unlock { settings.exit_country.as_str() } else { "" };
                 self.relay.start(0, port, country, RELAY_STARTUP).await
@@ -535,20 +536,27 @@ impl Engine {
         }
         self.front.point_at(port);
         let since = Instant::now();
+        let config = match protocol {
+            Protocol::Mine => self.mine.active(),
+            Protocol::Configs => self.configs.active_name(),
+            _ => None,
+        };
         self.update(|status| {
             status.phase = Phase::Connected;
             status.since = Some(since);
             status.relayed = false;
             status.endpoint = None;
+            status.config = config;
         });
         log::info!(target: "freeport", "[+] connected through {}", protocol.name());
         let _checks = Helper(tokio::spawn(self.clone().watch_exit(settings.clone(), port, None)));
-        let _warm = (protocol != Protocol::Configs).then(|| Helper(tokio::spawn(self.clone().warm_configs(port))));
+        let _warm = (!protocol.is_v2ray()).then(|| Helper(tokio::spawn(self.clone().warm_configs(port))));
         let reason = loop {
             tokio::time::sleep(POLL).await;
             let alive = match protocol {
                 Protocol::Tor => self.tor.is_alive(),
                 Protocol::Configs => self.configs.is_alive(),
+                Protocol::Mine => self.mine.is_alive(),
                 _ => self.relay.is_alive(),
             };
             if !alive {
@@ -559,6 +567,7 @@ impl Engine {
         match protocol {
             Protocol::Tor => self.tor.stop().await,
             Protocol::Configs => self.configs.stop().await,
+            Protocol::Mine => self.mine.stop().await,
             _ => self.relay.stop().await,
         }
         Outcome { reason, held: since.elapsed(), connected: true, rotate: false }

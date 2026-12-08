@@ -11,12 +11,11 @@ const PROTOCOLS = [
   { id: "masque-h2", name: "MASQUE H2", desc: "h2_desc", glyph: "h2" },
   { id: "wire-guard", name: "WireGuard", desc: "wg_desc", glyph: "serpent" },
   { id: "gool", name: "Warp in Warp", desc: "gool_desc", glyph: "cloud" },
-  { id: "v2ray", name: "V2Ray", desc: "v2ray_desc", glyph: "v2ray" },
   { id: "psiphon", name: "Psiphon", desc: "psiphon_desc", glyph: "letterP" },
   { id: "tor", name: "Tor", desc: "tor_desc", glyph: "onion" },
 ];
-// V2Ray, Psiphon and Tor leave on their own: region unlock has nothing to ride on.
-const DIRECT = ["v2ray", "psiphon", "tor"];
+// Psiphon, Tor and V2Ray leave on their own: region unlock has nothing to ride on.
+const DIRECT = ["psiphon", "tor", "mine", "v2ray"];
 const COUNTRIES = ["", "DE", "NL", "GB", "FR", "US", "CA", "AU", "SE", "FI", "CH", "AT", "SG", "JP"];
 const NOIZE = {
   wg: ["amnezia", "off", "light", "balanced", "aggressive"],
@@ -84,6 +83,16 @@ function countryName(code) {
   }
 }
 
+// Home's own choice; V2Ray connects from its own tab.
+function homeProtocol() {
+  return (state.settings && state.settings.home_protocol) || "auto";
+}
+
+// What Home shows: a V2Ray session belongs to the V2Ray tab.
+function homeStatus() {
+  return V2ray.owns() ? { phase: "idle" } : state.status;
+}
+
 function countryRow(code, extra = "") {
   const node = document.createElement("span");
   node.className = "country-row";
@@ -97,7 +106,7 @@ function renderCountries() {
   const s = state.settings;
   if (!s) return;
   const chosen = s.exit_country || "";
-  const on = !!s.region_unlock && !DIRECT.includes(s.protocol);
+  const on = !!s.region_unlock && !DIRECT.includes(homeProtocol());
   $("region-flag").innerHTML = flagSvg(on ? chosen : "");
   $("region").classList.toggle("open", on);
   if (!on) toggleCountries(false);
@@ -127,16 +136,13 @@ function toggleCountries(open = $("countries").hidden) {
 // ---- Home ----
 
 function renderStatus() {
-  const s = state.status;
+  const s = homeStatus();
   const connected = s.phase === "connected";
   setHeadline(t(`state_${s.phase}`), connected);
   const detail = $("detail");
   detail.classList.toggle("bad", s.phase === "reconnecting");
   detail.textContent = s.phase === "reconnecting" ? s.reason || "" : s.protocol_name ? `${s.protocol_name}${s.via_auto ? " · " + t("auto") : ""}${s.relayed ? " · Psiphon" : ""}` : "";
-  const action = $("action");
-  action.textContent = connected ? t("disconnect") : s.phase === "idle" ? t("connect") : t("cancel");
-  action.classList.toggle("connected", connected);
-  $("portal").setAttribute("aria-label", action.textContent);
+  $("portal").setAttribute("aria-label", connected ? t("disconnect") : s.phase === "idle" ? t("connect") : t("cancel"));
   $("stats").classList.toggle("open", connected);
   $("stat-ping").textContent = s.latency_ms != null ? String(s.latency_ms) : "—";
   $("ping-box").className = `stat ${pingTone(s.latency_ms)}`;
@@ -149,6 +155,7 @@ function renderStatus() {
   renderProtocols();
   Portal.setPhase(s.phase);
   WarpField.setMood(moodOf(s.phase));
+  V2ray.renderBar();
 }
 
 function renderTimer() {
@@ -195,10 +202,11 @@ function statusDot(live) {
 
 // One folding row: closed it shows the choice, open it lists every protocol.
 function renderProtocols() {
-  const chosenId = (state.settings && state.settings.protocol) || "auto";
+  const chosenId = homeProtocol();
   const chosen = PROTOCOLS.find((p) => p.id === chosenId) || PROTOCOLS[0];
-  const phase = state.status.phase;
-  const active = phase !== "idle" && phase !== "disconnecting" ? state.status.protocol : null;
+  const home = homeStatus();
+  const phase = home.phase;
+  const active = phase !== "idle" && phase !== "disconnecting" ? home.protocol : null;
   const live = phase === "connected";
 
   const head = $("picker-head");
@@ -232,7 +240,7 @@ function pingLabel(id) {
   return `<span class="ping ${ms <= 400 ? "good" : "slow"}">${ms} ms</span>`;
 }
 
-const PINGED = ["masque-h3", "masque-h2", "wire-guard", "v2ray"];
+const PINGED = ["masque-h3", "masque-h2", "wire-guard"];
 
 async function pollReach() {
   try {
@@ -272,16 +280,24 @@ function setPicker(open) {
   $("picker-head").setAttribute("aria-expanded", String(open));
 }
 
+// Choosing on Home never touches a V2Ray session; it moves a Home one.
 async function chooseProtocol(id) {
-  if (!state.settings || state.settings.protocol === id) return;
-  await saveSettings({ ...state.settings, protocol: id }, false);
-  if (state.status.phase !== "idle") await invoke("connect").catch((e) => toast(String(e)));
+  if (!state.settings || homeProtocol() === id) return;
+  const homeLive = homeStatus().phase !== "idle";
+  const v2rayLive = V2ray.owns();
+  await saveSettings({ ...state.settings, home_protocol: id, protocol: v2rayLive ? state.settings.protocol : id }, false);
+  if (homeLive) await invoke("connect").catch((e) => toast(String(e)));
 }
 
+// Home's button: starts Home's protocol, replacing a V2Ray session if one runs.
 async function toggle() {
-  const command = state.status.phase === "idle" ? "connect" : "disconnect";
   try {
-    await invoke(command);
+    if (homeStatus().phase !== "idle") {
+      await invoke("disconnect");
+      return;
+    }
+    if (state.settings.protocol !== homeProtocol()) await saveSettings({ ...state.settings, protocol: homeProtocol() }, false);
+    await invoke("connect");
   } catch (error) {
     toast(String(error));
   }
@@ -298,7 +314,7 @@ function renderSettings() {
   renderLan();
   const s = state.settings;
   if (!s) return;
-  const transport = s.protocol === "wire-guard" || s.protocol === "gool" ? "wg" : "masque";
+  const transport = homeProtocol() === "wire-guard" || homeProtocol() === "gool" ? "wg" : "masque";
   fillSelect(document.querySelector('[data-setting="noize"]'), NOIZE[transport], (v) => (v === "amnezia" ? "AmneziaWG" : v === "gfw" ? "GFW" : capitalize(v)));
   document.querySelectorAll("[data-setting]").forEach((input) => {
     const value = s[input.dataset.setting];
@@ -308,7 +324,7 @@ function renderSettings() {
   if (!NOIZE[transport].includes(s.noize)) document.querySelector('[data-setting="noize"]').value = NOIZE[transport][0];
   $("unlock").checked = s.region_unlock;
   $("noize-row").classList.toggle("muted", !!s.auto_tune);
-  const direct = DIRECT.includes(s.protocol);
+  const direct = DIRECT.includes(homeProtocol());
   $("unlock").disabled = direct;
   $("unlock").closest(".card, .row, label")?.classList.toggle("muted", direct);
   renderCountries();
@@ -373,7 +389,7 @@ async function refreshLogs() {
 // ---- Traffic ----
 
 async function refreshTraffic() {
-  if (state.status.phase !== "connected") {
+  if (homeStatus().phase !== "connected") {
     state.traffic = null;
     return;
   }
@@ -396,7 +412,7 @@ async function refreshTraffic() {
 function showTab(tab) {
   state.tab = tab;
   document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  ["home", "settings", "logs"].forEach((name) => {
+  ["home", "v2ray", "settings", "logs"].forEach((name) => {
     const section = $(`tab-${name}`);
     const showing = name === tab;
     if (showing && section.hidden) {
@@ -406,6 +422,7 @@ function showTab(tab) {
     }
     section.hidden = !showing;
   });
+  V2ray.visible(tab === "v2ray");
   if (tab === "logs") refreshLogs().then(() => { $("logs").scrollTop = $("logs").scrollHeight; });
 }
 
@@ -441,6 +458,7 @@ function wire(prefs) {
     PerApp.render();
     renderCountries();
     renderStatus();
+    V2ray.render();
   });
   $("theme").addEventListener("change", (e) => {
     savePrefs({ ...loadPrefs(), theme: e.target.value });
@@ -482,6 +500,7 @@ async function start() {
   }
   fillStaticSelects();
   wire(prefs);
+  V2ray.init();
   renderStatus();
   requestAnimationFrame(placeFieldFocus);
   await listen("status", (event) => {

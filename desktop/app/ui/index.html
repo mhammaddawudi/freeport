@@ -31,7 +31,6 @@
           <p id="detail"></p>
         </div>
         <button id="portal" class="portal" aria-live="polite"><canvas id="portal-canvas"></canvas></button>
-        <div id="action" class="action"></div>
         <div id="timer" class="timer"><i data-glyph="clock"></i><span id="timer-text"></span></div>
 
         <div class="card region" id="region">
@@ -61,6 +60,25 @@
         <div id="picker" class="card picker">
           <button id="picker-head" class="picker-head" aria-expanded="false"></button>
           <div class="reveal" id="picker-body"><div id="protocols" class="protocols"></div></div>
+        </div>
+      </section>
+
+      <section class="tab" id="tab-v2ray" hidden>
+        <div class="v2-head">
+          <div class="grow"><div class="v2-title">V2Ray</div><div class="hint" id="v2-subtitle"></div></div>
+          <button id="v2-screen-menu"></button>
+        </div>
+        <div class="segmented v2-pages" id="v2-pages" style="--n:2;--i:0">
+          <span class="pill-slide"></span>
+          <button class="opt on" data-page="mine" data-t="configs_page_mine"></button>
+          <button class="opt" data-page="public" data-t="configs_page_public"></button>
+        </div>
+        <div id="v2-mine"></div>
+        <div id="v2-public" hidden></div>
+        <div class="v2-bar" id="v2-bar">
+          <span class="v2-dot"></span>
+          <div class="grow"><div class="title" id="v2-bar-state"></div><div class="hint" id="v2-bar-detail"></div></div>
+          <button id="v2-connect" class="v2-connect"></button>
         </div>
       </section>
 
@@ -145,18 +163,24 @@
 
   <nav class="tabbar">
     <button data-tab="home" class="active"><i data-glyph="shield"></i><span data-t="tab_home"></span></button>
+    <button data-tab="v2ray"><i data-glyph="v2ray"></i><span data-t="tab_configs"></span></button>
     <button data-tab="settings"><i data-glyph="sliders"></i><span data-t="tab_settings"></span></button>
     <button data-tab="logs"><i data-glyph="terminal"></i><span data-t="tab_logs"></span></button>
   </nav>
   <div id="toast" class="toast" hidden></div>
+  <div id="v2-menu" class="menu" role="menu" hidden></div>
+  <div id="v2-dialog" class="dialog" hidden></div>
+  <input id="v2-file" type="file" accept="image/*" hidden>
 
   <script src="i18n.js"></script>
+  <script src="v2ray-i18n.js"></script>
   <script src="glyphs.js"></script>
   <script src="flags.js"></script>
   <script src="choices.js"></script>
   <script src="motion.js"></script>
   <script src="portal.js"></script>
   <script src="perapp.js"></script>
+  <script src="v2ray.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

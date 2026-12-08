@@ -6,6 +6,7 @@
 mod apps;
 mod awake;
 mod session;
+mod v2ray;
 mod view;
 
 use std::sync::Arc;
@@ -280,11 +281,15 @@ fn main() {
 
     let app = tauri::Builder::default()
         .manage(session.clone())
-        .invoke_handler(tauri::generate_handler![snapshot, connect, disconnect, save_settings, traffic, logs, open_link, installed_apps, open_app, protocol_reach, probe_protocols, lan_info])
+        .invoke_handler(tauri::generate_handler![snapshot, connect, disconnect, save_settings, traffic, logs, open_link, installed_apps, open_app, protocol_reach, probe_protocols, lan_info,
+            v2ray::mine_view, v2ray::mine_add, v2ray::mine_update, v2ray::mine_update_all, v2ray::mine_remove_subscription,
+            v2ray::mine_set_auto, v2ray::mine_remove_config, v2ray::mine_remove_failed, v2ray::mine_select, v2ray::mine_test,
+            v2ray::public_configs, v2ray::clipboard_text, v2ray::qr_svg, v2ray::qr_read])
         .setup(move |app| {
             build_tray(app.handle())?;
             fit_window(app.handle());
             watch_status(app.handle(), session.clone());
+            v2ray::keep_updated(session.clone());
             session.authorize_tun_at_launch();
             Ok(())
         })

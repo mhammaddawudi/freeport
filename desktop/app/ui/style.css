@@ -41,15 +41,21 @@ button { cursor: pointer; border: 0; background: none; }
 main { flex: 1; overflow-y: auto; overscroll-behavior: none; padding: calc(var(--brand-h) + 12px) 18px 110px;
   scroll-padding-top: var(--brand-h); scrollbar-width: thin; }
 
-/* A fixed bar of frosted glass, as on Apple's: the page scrolls beneath it
-   and shows through, blurred and lifted in colour; it never scrolls or
-   bounces with the page. */
-#app { --brand-h: 67px; }
-.brand { position: absolute; z-index: 2; inset: 0 0 auto 0; height: var(--brand-h);
-  display: flex; align-items: center; gap: 10px; padding: 14px 18px 12px;
-  background: color-mix(in srgb, var(--void) 58%, transparent);
-  -webkit-backdrop-filter: saturate(180%) blur(22px); backdrop-filter: saturate(180%) blur(22px);
-  border-bottom: 1px solid var(--hairline); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset; }
+/* Liquid glass: a floating capsule the page scrolls beneath, barely tinted,
+   with a sheen from the top corner and a rim that catches the light. */
+#app { --brand-h: 74px; }
+.brand { position: absolute; z-index: 2; inset: 8px 10px auto 10px; height: calc(var(--brand-h) - 14px);
+  display: flex; align-items: center; gap: 10px; padding: 0 10px 0 10px; border-radius: 24px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02) 45%, transparent),
+    color-mix(in srgb, var(--surface) 38%, transparent);
+  -webkit-backdrop-filter: saturate(190%) blur(16px); backdrop-filter: saturate(190%) blur(16px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.07), 0 10px 30px rgba(0, 0, 0, 0.32); }
+:root[data-theme="light"] .brand {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.12) 45%, transparent),
+    color-mix(in srgb, var(--surface) 40%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 0 rgba(255, 255, 255, 0.45),
+    inset 0 0 0 1px rgba(31, 26, 18, 0.06), 0 10px 28px rgba(90, 79, 62, 0.16); }
 .logo { width: 40px; height: 40px; border-radius: 12px; overflow: hidden; background: #16161c;
   border: 1px solid transparent; background-clip: padding-box; box-shadow: 0 0 0 1px rgba(139, 92, 255, 0.55); }
 .logo img { width: 100%; height: 100%; display: block; }
@@ -76,11 +82,11 @@ main { flex: 1; overflow-y: auto; overscroll-behavior: none; padding: calc(var(-
 
 .portal { display: block; width: min(300px, 78vw); aspect-ratio: 1; margin: 0 auto; padding: 0; border-radius: 50%; }
 .portal canvas { width: 100%; height: 100%; display: block; }
-.action { text-align: center; font-size: 10px; font-weight: 700; letter-spacing: 3px; color: var(--muted); text-transform: uppercase; }
-.action.connected { background: var(--aurora); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .timer { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; min-height: 28px; margin-top: 6px; direction: ltr; }
 .timer i { width: 14px; height: 14px; color: var(--mint); opacity: 0; transition: opacity 0.3s; }
 .timer.on i { opacity: 1; }
+/* Takes no room until the session is up, so the cards below stay close to the button. */
+.timer:not(.on) { display: none; }
 
 .card {
   position: relative; border-radius: 26px; padding: 18px; margin-top: 12px;
@@ -184,7 +190,9 @@ input[type="text"] { width: 100%; direction: ltr; }
 .reveal { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.16s ease, opacity 0.16s ease; }
 .reveal > * { min-height: 0; overflow: hidden; }
 .reveal.open { grid-template-rows: 1fr; opacity: 1; transition-duration: 0.26s, 0.2s; }
-#stats > .card { margin-top: 12px; }
+#stats > .card { margin-top: 12px; transition: margin 0.2s, padding 0.2s; }
+/* Closed, it takes no room: padding and margin would otherwise stay behind. */
+.reveal:not(.open) > .card { margin-top: 0; padding-top: 0; padding-bottom: 0; }
 
 .glyph { width: 100%; height: 100%; display: block; }
 i[data-glyph] { display: inline-flex; width: 20px; height: 20px; flex: none; }
@@ -258,7 +266,7 @@ i[data-glyph] { display: inline-flex; width: 20px; height: 20px; flex: none; }
 
 /* Low-end machines: no frosted glass, which costs a blur pass per card per frame. */
 .lite .card, .lite .tabbar, .lite .brand { -webkit-backdrop-filter: none; backdrop-filter: none; }
-.lite .brand { background: color-mix(in srgb, var(--void) 94%, transparent); }
+.lite .brand { background: color-mix(in srgb, var(--raised) 96%, transparent); }
 .protocol .name, .picker-head .name { flex: 0 1 auto; min-width: 0; }
 .row:has(> .chips) > .pill { align-self: flex-start; }
 
@@ -317,3 +325,64 @@ i[data-glyph] { display: inline-flex; width: 20px; height: 20px; flex: none; }
 
 /* Minimal: no animated sky behind the app. */
 .sky { display: none; }
+
+/* ---- V2Ray tab ---- */
+.v2-head { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.v2-title { font-size: 26px; font-weight: 300; }
+.v2-pages { margin-top: 12px; }
+#v2-mine, #v2-public { padding-bottom: 84px; }
+.group { padding: 10px 10px 8px; }
+.group-head { padding: 4px 6px 6px; align-items: flex-start; }
+.group-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hint.bad { color: var(--rose); }
+.auto-row { padding: 4px 6px 8px; margin: 0 !important; cursor: pointer; }
+.small-title { font-size: 13px; font-weight: 500; }
+.config-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 6px 6px 8px; border-radius: 14px; cursor: pointer; transition: background 0.2s; }
+.config-row:hover { background: rgba(127, 127, 160, 0.06); }
+.config-row.lit { background: color-mix(in srgb, var(--mint) 10%, transparent); }
+.config-row.pool { cursor: default; }
+.config-row.pool:hover { background: none; }
+.config-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; }
+.config-row .ping { margin: 0; }
+.mark.on { border-color: var(--mint); }
+.mark.on::after { opacity: 1; background: var(--mint); }
+.auto-card { cursor: pointer; padding: 14px 16px; }
+.auto-card.lit { box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--mint) 45%, transparent); }
+.note .hint + .hint { margin-top: 6px; }
+.empty .dialog-actions { justify-content: flex-start; flex-wrap: wrap; }
+.dots { width: 34px; height: 34px; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; border-radius: 50%; color: var(--muted); }
+.dots span { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.dots:hover { color: var(--ink); background: rgba(127, 127, 160, 0.1); }
+#v2-screen-menu.dots { width: 38px; height: 38px; border: 1px solid var(--hairline); }
+
+/* The tab's own connect bar: green while a V2Ray session is up. */
+.v2-bar { position: fixed; left: 18px; right: 18px; bottom: 84px; z-index: 1; display: flex; align-items: center; gap: 12px;
+  padding: 10px 10px 10px 16px; border-radius: 24px; background: var(--raised); box-shadow: var(--shadow), inset 0 0 0 1px var(--hairline);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); transition: background 0.3s, box-shadow 0.3s; }
+.v2-bar .title { font-size: 14px; }
+.v2-bar .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v2-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--faint); transition: background 0.3s; }
+.v2-bar.busy .v2-dot { background: var(--amber); }
+.v2-bar.connected { background: color-mix(in srgb, var(--mint) 16%, var(--raised)); box-shadow: var(--shadow), inset 0 0 0 1px color-mix(in srgb, var(--mint) 55%, transparent); }
+.v2-bar.connected .v2-dot { background: var(--mint); box-shadow: 0 0 10px var(--mint); }
+.v2-connect { flex: none; min-width: 104px; padding: 11px 18px; border-radius: 16px; font-weight: 700; color: var(--pill-ink); background: var(--ink); transition: background 0.3s, color 0.3s; }
+.v2-connect.on { background: var(--mint); color: #08140d; }
+
+/* Popover menus and dialogs. */
+.menu { position: fixed; z-index: 5; min-width: 200px; max-width: 280px; padding: 6px; border-radius: 16px;
+  background: var(--raised); box-shadow: var(--shadow), inset 0 0 0 1px var(--hairline);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); display: flex; flex-direction: column; }
+.menu-item { text-align: start; padding: 9px 12px; border-radius: 10px; font-size: 13px; }
+.menu-item:hover { background: rgba(127, 127, 160, 0.12); }
+.menu-item.danger { color: var(--rose); }
+.dialog { position: fixed; inset: 0; z-index: 6; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, 0.42);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.dialog-box { width: min(360px, 100%); padding: 20px; border-radius: 26px; background: var(--raised); box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 1px var(--hairline);
+  display: flex; flex-direction: column; gap: 12px; }
+.dialog-text { min-height: 110px; resize: vertical; font: 12px/1.45 ui-monospace, "SF Mono", Consolas, monospace; direction: ltr; color: var(--ink);
+  background: rgba(127, 127, 160, 0.1); border: 1px solid var(--hairline); border-radius: 12px; padding: 10px; outline: none; user-select: text; }
+.dialog-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 4px; }
+.dialog-actions .primary { width: auto; margin: 0; padding: 9px 18px; }
+.dialog-box > .primary { margin-top: 4px; }
+.qr-art { background: #fff; border-radius: 16px; padding: 10px; display: grid; place-items: center; }
+.qr-art svg { width: 100%; max-width: 280px; height: auto; }

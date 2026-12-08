@@ -21,6 +21,8 @@ pub enum Protocol {
     Configs,
     /// Psiphon on its own, outside Cloudflare.
     Psiphon,
+    /// The person's own configs, from the V2Ray tab, carried by Xray.
+    Mine,
     /// Tor through Snowflake: the last resort.
     Tor,
 }
@@ -45,6 +47,7 @@ impl Protocol {
             Protocol::WireGuard => "WireGuard",
             Protocol::Gool => "Warp in Warp",
             Protocol::Configs => "V2Ray",
+            Protocol::Mine => "My configs",
             Protocol::Psiphon => "Psiphon",
             Protocol::Tor => "Tor",
         }
@@ -58,6 +61,7 @@ impl Protocol {
             Protocol::WireGuard => "classic WARP over UDP",
             Protocol::Gool => "two WireGuard hops, the most cover",
             Protocol::Configs => "public configs, tested here, fastest used",
+            Protocol::Mine => "your own configs and subscriptions",
             Protocol::Psiphon => "outside Cloudflare, no cap",
             Protocol::Tor => "Snowflake, last resort, slow",
         }
@@ -73,7 +77,12 @@ impl Protocol {
 
     /// Psiphon and Tor leave from abroad on their own, without Cloudflare.
     pub fn is_direct(self) -> bool {
-        matches!(self, Protocol::Configs | Protocol::Psiphon | Protocol::Tor)
+        matches!(self, Protocol::Configs | Protocol::Mine | Protocol::Psiphon | Protocol::Tor)
+    }
+
+    /// One of the V2Ray tab's: the person's own configs or the public pool, never Home's.
+    pub fn is_v2ray(self) -> bool {
+        matches!(self, Protocol::Configs | Protocol::Mine)
     }
 
     pub fn is_tcp(self) -> bool {
@@ -104,6 +113,7 @@ impl Protocol {
             Protocol::WireGuard => &[Protocol::MasqueH3, Protocol::MasqueH2, Protocol::Gool],
             // V2Ray keeps its own path: it never falls back to the WARP protocols.
             Protocol::Configs => &[],
+            Protocol::Mine => &[Protocol::Configs],
             Protocol::Psiphon => &[Protocol::MasqueH2, Protocol::MasqueH3, Protocol::WireGuard, Protocol::Tor],
             Protocol::Tor => &[Protocol::Psiphon, Protocol::MasqueH2],
         }
@@ -117,6 +127,7 @@ impl Protocol {
             "wg" | "wireguard" | "warp" => Some(Protocol::WireGuard),
             "gool" | "wiw" | "warp-in-warp" => Some(Protocol::Gool),
             "v2ray" | "configs" => Some(Protocol::Configs),
+            "mine" | "my-configs" => Some(Protocol::Mine),
             "psiphon" => Some(Protocol::Psiphon),
             "tor" | "snowflake" => Some(Protocol::Tor),
             _ => None,

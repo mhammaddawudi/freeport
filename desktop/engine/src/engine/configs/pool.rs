@@ -109,6 +109,25 @@ impl Pool {
             .collect()
     }
 
+    /// What the window lists: the same order as [`Pool::candidates`], named
+    /// "Freeport N" with the country its label names, and no link.
+    pub fn listing(&self) -> Vec<super::names::Listed> {
+        let delays: HashMap<String, (u64, u64)> = {
+            let saved = self.saved.lock();
+            saved.entries.iter().filter_map(|e| link::parse(&e.link).map(|l| (l.key(), (e.delay, e.kbps)))).collect()
+        };
+        self.candidates()
+            .into_iter()
+            .enumerate()
+            .map(|(index, (link, delay))| super::names::Listed {
+                name: super::names::public_name(index),
+                country: super::names::country_of(&super::names::label_of(&link)),
+                delay_ms: delay,
+                kbps: delays.get(&link.key()).map_or(0, |(_, kbps)| *kbps),
+            })
+            .collect()
+    }
+
     /// The quickest pooled config's round trip.
     pub fn best_delay(&self) -> Option<u64> {
         self.candidates().iter().map(|(_, d)| *d).filter(|d| *d > 0).min()

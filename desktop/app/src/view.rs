@@ -28,6 +28,8 @@ pub struct StatusView {
     /// Whether Claude's API answers through this exit; null until checked.
     pub claude_open: Option<bool>,
     pub latency_ms: Option<u64>,
+    /// The V2Ray config carrying the session, by name.
+    pub config: Option<String>,
 }
 
 impl StatusView {
@@ -58,6 +60,7 @@ impl StatusView {
             exit_ip: status.exit.as_ref().map(|trace| trace.ip.clone()),
             claude_open: status.claude.map(|reach| reach == ClaudeReach::Open),
             latency_ms: status.latency.last().copied(),
+            config: status.config.clone(),
         }
     }
 }

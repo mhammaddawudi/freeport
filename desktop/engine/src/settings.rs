@@ -12,6 +12,10 @@ use crate::model::{IpVersion, Noize, Protocol, ScanMode};
 #[serde(default)]
 pub struct Settings {
     pub protocol: Protocol,
+    /// What Home's button connects with. `protocol` is what the engine runs;
+    /// the V2Ray tab sets it to its own while it holds the connection, and
+    /// Home's choice waits here untouched.
+    pub home_protocol: Protocol,
     pub scan_mode: ScanMode,
     pub noize: Noize,
     pub ip_version: IpVersion,
@@ -73,6 +77,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             protocol: Protocol::Auto,
+            home_protocol: Protocol::Auto,
             scan_mode: ScanMode::Smart,
             noize: Noize::Firewall,
             ip_version: IpVersion::V4,
