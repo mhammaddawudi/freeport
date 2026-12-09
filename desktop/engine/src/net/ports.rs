@@ -135,6 +135,14 @@ pub async fn await_released(port: u16, within: Duration) -> bool {
     is_free(port)
 }
 
+/// Whether this machine has a route to the IPv6 internet. Asks the system
+/// for a route only: a UDP socket "connected" to a public address sends nothing.
+pub fn has_ipv6() -> bool {
+    std::net::UdpSocket::bind("[::]:0")
+        .and_then(|socket| socket.connect("[2606:4700:4700::1111]:53"))
+        .is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

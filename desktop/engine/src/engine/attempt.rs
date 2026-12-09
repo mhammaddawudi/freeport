@@ -381,8 +381,12 @@ impl Engine {
             }
         }
         let mut seen = std::collections::HashSet::new();
+        // An IPv6 edge on a line without IPv6 fails at once (os error 10051
+        // on Windows) and costs a try; it is left for when the line has it.
+        let v6 = ports::has_ipv6();
         measured
             .into_iter()
+            .filter(|(_, e)| v6 || e.addr.is_ipv4())
             .filter(|(p, e)| !slow.contains(&e.endpoint().socket()) && seen.insert((*p, e.endpoint().socket())))
             .collect()
     }
@@ -653,9 +657,17 @@ impl Engine {
             }
             self.cache.remember(settings.protocol, settings.ip_version, endpoint);
         }
+        // A Psiphon that does not come up says nothing about the tunnel under
+        // it, which just carried the judge's download: dropping it sent
+        // Automatic round every protocol, burning good edges, while Psiphon
+        // failed the same way each time. The tunnel stays; only the exit is
+        // Cloudflare's, and the status shows no Psiphon.
         let relayed = match self.start_relay(settings, inner).await {
             Ok(relayed) => relayed,
-            Err(reason) => return Outcome { reason, held: Duration::ZERO, connected: true, rotate: false },
+            Err(reason) => {
+                log::warn!(target: "freeport", "[-] {reason}; staying connected without region unlock");
+                None
+            }
         };
         let carry = relayed.unwrap_or(inner);
         self.front.point_at(carry);
@@ -732,10 +744,6 @@ impl Engine {
         (outcome.connected || outcome.rotate).then_some(outcome)
     }
 
-    /// Starts Psiphon behind the tunnel when region unlock is on, and returns
-    /// the port it serves on. Fails closed: with region unlock on, a Psiphon
-    /// that does not come up ends the attempt rather than letting traffic
-    /// leave from Cloudflare's exit, which sites see as Iran.
     /// Measures the edge through the fresh tunnel; Some(reason) when it is
     /// too slow for video. The upload is measured and the edge shared in
     /// the background, so the connection is not held up by it.
@@ -814,6 +822,8 @@ impl Engine {
         None
     }
 
+    /// Starts Psiphon behind the tunnel when region unlock is on, and returns
+    /// the port it serves on, or why it did not come up.
     async fn start_relay(&self, settings: &Settings, inner: u16) -> Result<Option<u16>, String> {
         if !settings.region_unlock {
             return Ok(None);

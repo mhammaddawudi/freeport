@@ -99,6 +99,7 @@ pub async fn start(routes: &[Route], name: &str, udp: bool) -> Result<Running> {
         .kill_on_drop(true)
         .spawn()
         .context("xray did not start")?;
+    crate::net::children::bind(&child, "xray");
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let mut running = Running { child };

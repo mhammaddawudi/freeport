@@ -64,6 +64,7 @@ impl Tor {
             .kill_on_drop(true)
             .spawn()
             .context("tor did not start")?;
+        crate::net::children::bind(&child, "tor");
         log::info!(target: "freeport", "[*] tor: starting through snowflake");
 
         let (ready_tx, mut ready_rx) = watch::channel(false);

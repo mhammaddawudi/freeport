@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use parking_lot::Mutex;
@@ -107,24 +107,53 @@ impl Relay {
         self.stop().await;
         let binary = install()?;
         let data = settings::sub_dir("psiphon")?;
-        let config = data.join("config.json");
-        reap_stale(&data, &config).await;
-        fs::write(&config, config_json(upstream_port, local_port, country, &data).to_string())
-            .context("could not write the psiphon config")?;
+        reap_stale(&data, &data.join("config.json")).await;
+        let began = Instant::now();
+        let first = self.launch(&binary, &data, upstream_port, local_port, country, within).await;
+        let Err(why) = first else { return Ok(()) };
+        // Psiphon dying within seconds is nearly always its data store held
+        // locked, by a Psiphon an earlier run left behind (a crash, a forced
+        // close) or by a store left damaged. Clear that and try once more.
+        if !why.exited || began.elapsed() > QUICK_EXIT {
+            bail!(why.reason)
+        }
+        log::warn!(target: "freeport", "[-] psiphon exited at once ({}); clearing its data store and retrying", why.reason);
+        let data = clear_stuck(&binary, &data).await?;
+        match self.launch(&binary, &data, upstream_port, local_port, country, within).await {
+            Ok(()) => Ok(()),
+            Err(again) => bail!(again.reason),
+        }
+    }
 
-        let mut command = Command::new(&binary);
+    /// One run of Psiphon on `data`; stopped again unless it comes up.
+    async fn launch(
+        &self,
+        binary: &std::path::Path,
+        data: &std::path::Path,
+        upstream_port: u16,
+        local_port: u16,
+        country: &str,
+        within: Duration,
+    ) -> Result<(), Failure> {
+        let failure = |reason: String| Failure { reason, exited: false };
+        let config = data.join("config.json");
+        fs::write(&config, config_json(upstream_port, local_port, country, data).to_string())
+            .map_err(|e| failure(format!("could not write the psiphon config: {e}")))?;
+
+        let mut command = Command::new(binary);
         #[cfg(windows)]
         command.creation_flags(0x0800_0000);
         let mut child = command
             .arg("-config")
             .arg(&config)
-            .current_dir(&data)
+            .current_dir(data)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .context("psiphon did not start")?;
+            .map_err(|e| failure(format!("psiphon did not start: {e}")))?;
+        crate::net::children::bind(&child, "psiphon");
         if let Some(pid) = child.id() {
             let _ = fs::write(data.join(PID_FILE), pid.to_string());
         }
@@ -134,11 +163,12 @@ impl Relay {
 
         let (ready_tx, mut ready_rx) = watch::channel(Readiness::Waiting);
         let ready_tx = Arc::new(ready_tx);
+        let last_error = Arc::new(Mutex::new(String::new()));
         if let Some(out) = child.stdout.take() {
-            tokio::spawn(read_notices(out, ready_tx.clone()));
+            tokio::spawn(read_notices(out, ready_tx.clone(), last_error.clone()));
         }
         if let Some(err) = child.stderr.take() {
-            tokio::spawn(read_notices(err, ready_tx.clone()));
+            tokio::spawn(read_notices(err, ready_tx.clone(), last_error.clone()));
         }
         *self.child.lock() = Some(child);
         *self.readiness.lock() = Some(ready_rx.clone());
@@ -147,7 +177,7 @@ impl Relay {
         let outcome = tokio::time::timeout(within, async {
             loop {
                 if ready_rx.changed().await.is_err() {
-                    return Readiness::Failed("psiphon exited".into());
+                    return Readiness::Failed(EXITED.into());
                 }
                 let state = ready_rx.borrow().clone();
                 if state != Readiness::Waiting {
@@ -163,8 +193,35 @@ impl Relay {
             Readiness::Failed(why) => why,
             Readiness::Waiting | Readiness::Lost => "psiphon stopped before it was ready".to_string(),
         };
+        let exited = why == EXITED;
+        // What Psiphon said last and how it ended: the reason, not just the fact.
+        let code = if exited { self.exit_code().await } else { None };
+        let said = last_error.lock().clone();
+        let mut reason = why;
+        if let Some(code) = code {
+            reason.push_str(&format!(" with {code}"));
+        }
+        if !said.is_empty() {
+            reason.push_str(&format!(": {said}"));
+        }
         self.stop().await;
-        bail!(why)
+        Err(Failure { reason, exited })
+    }
+
+    /// The exit status of a Psiphon that has ended, waiting a moment for it.
+    async fn exit_code(&self) -> Option<String> {
+        for _ in 0..10 {
+            if let Some(child) = self.child.lock().as_mut() {
+                if let Ok(Some(status)) = child.try_wait() {
+                    return Some(match status.code() {
+                        Some(code) => format!("exit code {code}"),
+                        None => status.to_string(),
+                    });
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        None
     }
 
     pub async fn stop(&self) {
@@ -207,10 +264,18 @@ impl Relay {
     }
 }
 
-async fn read_notices<R: AsyncRead + Unpin>(stream: R, ready: Arc<watch::Sender<Readiness>>) {
+async fn read_notices<R: AsyncRead + Unpin>(stream: R, ready: Arc<watch::Sender<Readiness>>, last_error: Arc<Mutex<String>>) {
     let mut lines = BufReader::new(stream).lines();
     while let Ok(Some(line)) = lines.next_line().await {
-        let Ok(notice) = serde_json::from_str::<Value>(&line) else { continue };
+        let Ok(notice) = serde_json::from_str::<Value>(&line) else {
+            // Not a notice: a Go panic, a locked data store, a flag it refused.
+            let text: String = line.trim().chars().take(240).collect();
+            if !text.is_empty() {
+                log::warn!(target: "freeport", "[-] psiphon: {text}");
+                *last_error.lock() = text;
+            }
+            continue;
+        };
         let data = &notice["data"];
         match notice["noticeType"].as_str().unwrap_or_default() {
             "Tunnels" => {
@@ -235,13 +300,14 @@ async fn read_notices<R: AsyncRead + Unpin>(stream: R, ready: Arc<watch::Sender<
             "Error" => {
                 let message: String = data["message"].as_str().unwrap_or_default().chars().take(240).collect();
                 log::debug!(target: "freeport", "[-] psiphon: {message}");
+                *last_error.lock() = message;
             }
             _ => {}
         }
     }
     ready.send_if_modified(|state| match state {
         Readiness::Waiting | Readiness::Lost => {
-            *state = Readiness::Failed("psiphon exited".into());
+            *state = Readiness::Failed(EXITED.into());
             true
         }
         _ => false,
@@ -302,6 +368,54 @@ async fn reap_stale(data: &std::path::Path, config: &std::path::Path) {
     }
     // It did not stop when asked.
     terminate(pid, true);
+}
+
+/// Why a run of Psiphon did not come up.
+struct Failure {
+    reason: String,
+    /// It ended on its own, rather than running without finding a server.
+    exited: bool,
+}
+
+const EXITED: &str = "psiphon exited";
+
+/// An exit this soon after starting is the data store, not the network.
+const QUICK_EXIT: Duration = Duration::from_secs(20);
+
+/// Psiphon's own data store inside its folder; safe to drop, it is a cache of
+/// servers and is rebuilt within a minute.
+const STORE_DIR: &str = "ca.psiphon.PsiphonTunnel.tunnel-core";
+
+/// Stops every Psiphon running from Freeport's own copy, then drops its data
+/// store. Returns the folder to use: the usual one, or a spare when the store
+/// is still held by a Psiphon this process may not stop.
+async fn clear_stuck(binary: &std::path::Path, data: &std::path::Path) -> Result<PathBuf> {
+    stop_all_from(binary);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let store = data.join(STORE_DIR);
+    if !store.exists() || fs::remove_dir_all(&store).is_ok() {
+        return Ok(data.to_path_buf());
+    }
+    log::warn!(target: "freeport", "[-] psiphon's data store is still locked by another process; using a spare folder");
+    let spare = settings::sub_dir("psiphon-spare")?;
+    let _ = fs::remove_dir_all(spare.join(STORE_DIR));
+    Ok(spare)
+}
+
+/// Kills every process running `binary`, Freeport's own Psiphon copy, which
+/// nothing else runs.
+#[cfg(windows)]
+fn stop_all_from(binary: &std::path::Path) {
+    let path = binary.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "Get-Process -Name psiphon -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq '{path}' }} | Stop-Process -Force"
+    );
+    let _ = hidden(std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script])).output();
+}
+
+#[cfg(unix)]
+fn stop_all_from(binary: &std::path::Path) {
+    let _ = std::process::Command::new("/usr/bin/pkill").args(["-9", "-f", &binary.to_string_lossy()]).output();
 }
 
 #[cfg(unix)]
@@ -384,7 +498,7 @@ mod tests {
     async fn notices_track_the_tunnel_being_lost_and_found() {
         let (mut writer, reader) = tokio::io::duplex(4096);
         let (tx, mut rx) = watch::channel(Readiness::Waiting);
-        let reading = tokio::spawn(read_notices(reader, Arc::new(tx)));
+        let reading = tokio::spawn(read_notices(reader, Arc::new(tx), Arc::new(Mutex::new(String::new()))));
         use tokio::io::AsyncWriteExt;
         for (count, expected) in [(1, Readiness::Up), (0, Readiness::Lost), (2, Readiness::Up)] {
             writer.write_all(tunnels(count).as_bytes()).await.unwrap();
@@ -397,6 +511,20 @@ mod tests {
         drop(writer);
         reading.await.unwrap();
         assert!(matches!(*rx.borrow(), Readiness::Failed(_)));
+    }
+
+    #[tokio::test]
+    async fn what_psiphon_says_before_dying_is_kept_for_the_log() {
+        let (mut writer, reader) = tokio::io::duplex(4096);
+        let (tx, rx) = watch::channel(Readiness::Waiting);
+        let last = Arc::new(Mutex::new(String::new()));
+        let reading = tokio::spawn(read_notices(reader, Arc::new(tx), last.clone()));
+        use tokio::io::AsyncWriteExt;
+        writer.write_all(b"bolt.Close(): funlock error: The handle is invalid.\n").await.unwrap();
+        drop(writer);
+        reading.await.unwrap();
+        assert!(last.lock().starts_with("bolt.Close(): funlock error"));
+        assert_eq!(*rx.borrow(), Readiness::Failed(EXITED.into()));
     }
 
     #[test]
