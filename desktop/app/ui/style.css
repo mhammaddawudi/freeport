@@ -31,6 +31,8 @@ body {
   font: 14px/1.45 "Vazirmatn", system-ui, -apple-system, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased; user-select: none;
 }
+/* Vazirmatn has no Chinese: the system's own Chinese face, not whatever the fallback finds first. */
+html[lang="zh"] body { font-family: "Vazirmatn", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", system-ui, sans-serif; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; }
 :focus-visible { outline: 2px solid var(--aqua); outline-offset: 2px; }

@@ -47,6 +47,7 @@ function guessLanguage() {
   if (tag.startsWith("fa")) return "fa";
   if (tag.startsWith("ckb")) return "ckb";
   if (tag.startsWith("ku") || tag.startsWith("kmr")) return "kmr";
+  if (tag.startsWith("zh")) return "zh";
   return "en";
 }
 function applyTheme(choice) {

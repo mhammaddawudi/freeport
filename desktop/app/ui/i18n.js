@@ -1,4 +1,4 @@
-// The four languages the app ships in, with the same words as the Android app.
+// The languages the app ships in, with the same words as the Android app.
 "use strict";
 
 const LANGUAGES = {
@@ -6,6 +6,7 @@ const LANGUAGES = {
   ckb: { label: "کوردی", dir: "rtl" },
   kmr: { label: "Kurdî", dir: "ltr" },
   fa: { label: "فارسی", dir: "rtl" },
+  zh: { label: "简体中文", dir: "ltr" },
 };
 
 const STRINGS = {
@@ -100,6 +101,29 @@ const STRINGS = {
     about: "Derbarê", channel: "Kanala Telegramê", source: "GitHub",
     port_busy: "Portên proxyya herêmî girtî ne, belkî Freeportek din vekirî ye. Wê bigire an portan di Mîhengan de biguherîne.",
     advanced: "Pêşketî", network: "Tor", appearance: "Xuyabûn",
+  },
+  zh: {
+    state_idle: "未连接", state_preparing: "正在准备", state_scanning: "正在寻找线路",
+    state_connecting: "正在建立隧道", state_unlocking: "正在把出口移到境外", state_connected: "已连接",
+    state_reconnecting: "正在重新连接", state_disconnecting: "正在断开",
+    connect: "连接", disconnect: "断开", cancel: "取消",
+    tab_home: "连接", tab_settings: "设置", tab_logs: "日志",
+    down: "下载", up: "上传", ping: "延迟", exit: "出口",
+    region_unlock: "地区解锁", region_unlock_desc: "通过 Psiphon 从境外出口，用于 Claude、ChatGPT 等拒绝伊朗的服务。",
+    region_any: "最快", claude_open: "Claude 可访问", claude_refused: "Claude 拒绝访问",
+    protocols: "协议", auto: "自动", auto_desc: "任意协议中最快的节点，优先 WireGuard",
+    h2_desc: "基于 TCP 443 的 HTTP/2，最可靠", h3_desc: "基于 QUIC 的 HTTP/3", wg_desc: "预热后最快，带 AmneziaWG 混淆",
+    lan_share: "在 Wi-Fi 上共享", lan_share_desc: "同一 Wi-Fi 上的设备可以把 Freeport 当作代理。该网络上的任何人都可以使用。", lan_no_wifi: "未连接网络", gool_desc: "两跳 WireGuard，隐蔽性最强", tun: "TUN 模式", tun_desc: "所有程序都经过 Freeport，包括忽略代理的程序。需要管理员密码。", auto_tune: "自动优化", auto_tune_desc: "测量每次连接，选择传输量最大的混淆方案", per_app: "按应用", per_app_desc: "先选择应用，再决定只让它们使用 Freeport，还是只排除它们。代理模式会以 Freeport 代理打开它们；TUN 模式在网络接口处接管它们。", open_on_connect: "连接时打开它们", add_app: "添加应用…", open: "打开", app_opened: "已通过 Freeport 打开 {app}", v2ray_desc: "公共配置，在此测试，使用最快的", psiphon_desc: "不经 Cloudflare，不限流量", tor_desc: "Snowflake，最后手段，较慢", live: "在线",
+    system_proxy: "系统代理", system_proxy_desc: "连接时让浏览器和应用使用 Freeport",
+    proxies: "本地代理", proxies_desc: "供你自行设置的应用使用",
+    scan: "扫描模式", noize: "混淆", ip: "IP 版本", ech: "获取 ECH", ech_desc: "尽可能在 TLS 中隐藏服务器名称",
+    fragment: "分片 ClientHello", keepalive: "保活（秒）", pinned: "固定服务器（ip:端口）", pinned_hint: "留空 = 扫描",
+    language: "应用语言", theme: "主题", theme_dark: "深色", theme_light: "浅色", theme_system: "跟随系统",
+    apply: "应用", applied: "已应用", per_app_target: "适用于", target_proxy: "代理", target_tun: "TUN", target_both: "两者", per_app_mode: "这些应用", mode_only: "仅这些", mode_except: "除这些之外",
+    save: "保存", saved: "已保存并应用。", copy: "复制", copied: "已复制", clear_view: "跟随",
+    about: "关于", channel: "Telegram 频道", source: "GitHub",
+    port_busy: "本地代理端口已被占用，可能是另一个 Freeport 正在运行。请关闭它，或在设置中更改端口后重启。",
+    advanced: "高级", network: "网络", appearance: "外观",
   },
 };
 

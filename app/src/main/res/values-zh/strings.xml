@@ -1,0 +1,267 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simplified Chinese. -->
+<resources>
+    <string name="app_name">Freeport</string>
+    <string name="core_missing">核心未能加载，请查看日志</string>
+
+    <string name="tab_home">连接</string>
+    <string name="tab_settings">设置</string>
+    <string name="tab_logs">日志</string>
+
+    <string name="state_idle">未连接</string>
+    <string name="state_preparing">正在准备</string>
+    <string name="state_scanning">正在寻找线路</string>
+    <string name="state_connecting">正在建立隧道</string>
+    <string name="state_connected">已连接</string>
+    <string name="state_reconnecting">正在重新连接</string>
+    <string name="state_failed">连接失败</string>
+
+    <string name="action_connect">连接</string>
+    <string name="action_disconnect">断开</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_reconnect">重试</string>
+
+    <string name="notification_channel_name">隧道状态</string>
+    <string name="notification_channel_description">显示隧道是否已连接。</string>
+    <string name="vpn_permission_denied">Android 需要 VPN 权限才能转发流量。</string>
+
+    <string name="settings_title">设置</string>
+    <string name="settings_changes_pending">更改将在下次连接时生效</string>
+
+    <string name="section_routing">分流</string>
+    <string name="routing_apps_title">走隧道的应用</string>
+    <string name="routing_apps_none">无</string>
+    <string name="routing_apps_count">%1$d 个应用</string>
+    <string name="routing_whole">整个设备</string>
+    <string name="routing_whole_desc">所有应用的流量都经过隧道。</string>
+    <string name="routing_selected">所选应用</string>
+    <string name="routing_selected_desc">只有你选择的应用经过隧道。</string>
+
+    <string name="section_tunnel">隧道</string>
+    <string name="tunnel_scan">扫描模式</string>
+    <string name="tunnel_noize">混淆</string>
+    <string name="tunnel_ip">IP</string>
+
+    <string name="section_appearance">外观</string>
+    <string name="label_language">语言</string>
+    <string name="label_theme">主题</string>
+    <string name="theme_dark">深色</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="telegram_channel">Telegram 频道</string>
+    <string name="language_title">应用语言</string>
+    <string name="language_kurdish">کوردی</string>
+    <string name="language_kurmanji">Kurdî</string>
+    <string name="language_english">English</string>
+    <string name="language_persian">فارسی</string>
+    <string name="language_chinese">简体中文</string>
+
+    <string name="section_advanced">高级</string>
+    <string name="advanced_title">更多设置</string>
+    <string name="advanced_subtitle">端口、分片、保活、固定节点</string>
+    <string name="advanced_socks_port">SOCKS5 端口</string>
+    <string name="advanced_http_proxy">HTTP 代理</string>
+    <string name="advanced_http_proxy_desc">供只支持 HTTP 代理的应用使用</string>
+    <string name="advanced_http_port">HTTP 端口</string>
+    <string name="advanced_fragment">分片 TLS 握手</string>
+    <string name="advanced_fragment_desc">拆分握手包，让网站名称不出现在同一个数据包中</string>
+    <string name="advanced_fragment_tcp_only">仅适用于基于 TCP 的 MASQUE H2</string>
+    <string name="advanced_fragment_size">分片大小</string>
+    <string name="advanced_fragment_delay">分片间隔</string>
+    <string name="advanced_ech">加密握手（ECH）</string>
+    <string name="advanced_ech_desc">握手前先获取 ECH 配置</string>
+    <string name="advanced_keepalive">保活</string>
+    <string name="advanced_bypass_lan">绕过局域网</string>
+    <string name="advanced_bypass_lan_desc">打印机和路由器保持可访问</string>
+    <string name="advanced_bypass_lan_needs13">需要 Android 13 或更高版本</string>
+    <string name="advanced_peer">固定节点</string>
+    <string name="advanced_peer_helper">完全跳过扫描。留空则扫描。</string>
+    <string name="advanced_peer_error">格式应为 ip:端口</string>
+    <string name="advanced_port_helper">监听 127.0.0.1</string>
+    <string name="advanced_port_error">请使用 1024 到 65535 之间的端口</string>
+    <string name="advanced_port_conflict">已被另一个代理占用</string>
+    <string name="advanced_battery">电池限制</string>
+    <string name="advanced_battery_value">设置</string>
+    <string name="advanced_system_vpn">系统 VPN 设置</string>
+    <string name="advanced_system_vpn_value">系统</string>
+
+    <string name="section_about">关于</string>
+    <string name="about_core">核心</string>
+    <string name="about_core_mock">模拟核心</string>
+    <string name="about_capture">流量接管</string>
+    <string name="about_capture_proxy">仅代理</string>
+    <string name="about_device">设备</string>
+    <string name="about_device_none">尚未注册</string>
+    <string name="about_license">许可证</string>
+    <string name="about_developer">开发者</string>
+
+    <string name="apps_title">走隧道的应用</string>
+    <string name="apps_selected">已选 %1$d 个</string>
+    <string name="apps_search">搜索应用</string>
+
+    <string name="logs_title">日志</string>
+    <string name="logs_subtitle">%1$d 行</string>
+    <string name="logs_follow">跟随</string>
+    <string name="logs_copy">复制</string>
+    <string name="logs_clear">清空</string>
+    <string name="logs_empty">暂无日志</string>
+    <string name="logs_empty_hint">连接后即可查看运行过程</string>
+
+    <string name="sheet_scan_title">扫描模式</string>
+    <string name="sheet_scan_subtitle">寻找可用线路的力度</string>
+    <string name="sheet_noize_title">混淆</string>
+    <string name="sheet_noize_subtitle">改变流量特征的填充</string>
+    <string name="sheet_ip_title">IP 类型</string>
+    <string name="sheet_ip_subtitle">探测哪类地址</string>
+
+    <string name="scan_turbo">快速</string>
+    <string name="scan_turbo_desc">找到第一条有响应的线路就停止。</string>
+    <string name="scan_smart">智能</string>
+    <string name="scan_smart_desc">范围广、速度快：首个响应后几秒内返回</string>
+    <string name="scan_balanced">均衡</string>
+    <string name="scan_balanced_desc">等多条线路响应后再选择，连接较慢。</string>
+    <string name="scan_thorough">彻底</string>
+    <string name="scan_thorough_desc">在一切看似被封锁时扫描整个网段。</string>
+    <string name="scan_stealth">安静</string>
+    <string name="scan_stealth_desc">每次只发少量探测，适合被监控的网络。</string>
+    <string name="scan_ironclad">稳妥</string>
+    <string name="scan_ironclad_desc">为每个候选建立真实隧道并测试。</string>
+
+    <string name="noize_off">关闭</string>
+    <string name="noize_off_desc">不填充。最快，也最容易被识别。</string>
+    <string name="noize_light">轻度</string>
+    <string name="noize_light_desc">稍微改变流量特征。</string>
+    <string name="noize_firewall">标准</string>
+    <string name="noize_firewall_desc">均衡。能通过且不太影响速度。</string>
+    <string name="noize_heavy">重度</string>
+    <string name="noize_heavy_desc">最重的方案，应对深度检测。</string>
+    <string name="noize_balanced">均衡</string>
+    <string name="noize_balanced_desc">WireGuard 的默认方案。</string>
+    <string name="noize_aggressive">激进</string>
+    <string name="noize_aggressive_desc">最重的 WireGuard 填充。</string>
+    <string name="noize_amnezia">AmneziaWG</string>
+    <string name="noize_amnezia_desc">握手前发送垃圾数据包，与 AmneziaWG 应用的方式相同。</string>
+
+    <string name="ip_v4">IPv4</string>
+    <string name="ip_v6">IPv6</string>
+    <string name="ip_dual">两者</string>
+    <string name="protocol_auto">自动</string>
+
+    <!-- iPhone export -->
+    <string name="section_share">分享</string>
+
+    <!-- Home: protocols and speed -->
+    <string name="scan_swift">迅捷</string>
+    <string name="scan_swift_desc">默认。从最先响应的几条线路中选最快的。</string>
+    <string name="protocol_trait_masque">HTTP/3 · 最快</string>
+    <string name="protocol_trait_masque_h2">TCP · 最难被封锁</string>
+    <string name="protocol_trait_wireguard">UDP · 延迟最低</string>
+    <string name="protocol_trait_gool">双跳 · 最私密</string>
+    <string name="protocol_trait_psiphon">不经 Cloudflare · 不限速</string>
+    <string name="protocol_trait_configs">公共配置 · 在此测试，使用最快的</string>
+    <string name="protocol_trait_tor">Snowflake · 最后手段，较慢</string>
+    <string name="protocol_live">在线</string>
+    <string name="auto_via">自动选择了 %1$s</string>
+
+    <!-- Region unlock -->
+    <string name="region_unlock">地区解锁</string>
+    <string name="region_unlock_not_needed">出口已在境外</string>
+    <string name="region_any">最快</string>
+    <string name="state_relaying">正在把出口移到境外</string>
+
+    <!-- In-app update -->
+    <string name="update_title">Freeport %1$s 已发布</string>
+    <string name="update_subtitle">可以安装 · %1$s</string>
+    <string name="update_install">更新</string>
+    <string name="update_later">稍后</string>
+    <string name="update_download">下载</string>
+    <string name="update_size">大小：%1$s</string>
+    <string name="update_downloading">正在下载… %1$d%%</string>
+    <string name="update_ready">安装</string>
+    <string name="update_ready_subtitle">已保存到“下载”。点击安装，然后点击 Freeport 文件</string>
+    <string name="update_failed">下载中断：%1$s</string>
+    <string name="update_retry">重试</string>
+    <string name="update_notes">新功能</string>
+    <string name="update_allow_installs">请允许 Freeport 安装更新，然后再次点击安装</string>
+    <string name="tunnel_auto_tune">自动优化</string>
+    <string name="tunnel_auto_tune_desc">测量每个网络，选择传输量最大的混淆方案</string>
+    <string name="lan_share">在 Wi-Fi 上共享</string>
+    <string name="lan_share_desc">同一 Wi-Fi 或本机热点上的设备可以把隧道当作代理使用。该网络上的任何人都可以使用。</string>
+    <string name="lan_share_no_wifi">未连接 Wi-Fi</string>
+    <string name="lan_share_hint">在另一台设备上把此地址设为代理。点击复制。</string>
+    <string name="lan_share_waiting">连接后开始。</string>
+    <string name="routing_apps_only">仅这些</string>
+    <string name="routing_apps_except">除这些之外</string>
+    <string name="routing_apps_only_desc">只有你选择的应用经过隧道，其他应用使用普通网络。</string>
+    <string name="routing_apps_except_desc">除你选择的应用外，所有应用都经过隧道；被选中的应用使用普通网络。</string>
+    <string name="routing_apps_excluded_title">不走隧道的应用</string>
+    <string name="mode_vpn">VPN</string>
+    <string name="mode_proxy">仅代理</string>
+    <string name="mode_vpn_desc">Freeport 成为手机的 VPN，并转发下方所选的应用。</string>
+    <string name="mode_proxy_desc">Freeport 不占用 VPN 位置，因此其他 VPN 应用（如 Rethink）可以保持开启。把该应用或任何应用指向下方的代理。在另一个 VPN 应用中，请把 Freeport 本身排除在其隧道之外。</string>
+    <string name="mode_proxy_socks">SOCKS5 地址</string>
+    <string name="mode_proxy_http">HTTP 地址</string>
+    <string name="section_connection_mode">连接方式</string>
+    <string name="tab_configs">V2Ray</string>
+    <string name="configs_title">V2Ray</string>
+    <string name="configs_subtitle">%1$d 个配置 · %2$d 个订阅</string>
+    <string name="configs_add_title">订阅链接或配置</string>
+    <string name="configs_add_helper">订阅地址（https://…）或 vless、vmess、trojan、ss 链接</string>
+    <string name="configs_add">添加</string>
+    <string name="configs_paste">从剪贴板粘贴</string>
+    <string name="configs_section_subs">订阅</string>
+    <string name="configs_section_mine">我的配置</string>
+    <string name="configs_section_public">公共 V2Ray 池</string>
+    <string name="configs_update_all">全部更新</string>
+    <string name="configs_testing">正在测试…</string>
+    <string name="configs_empty">还没有配置</string>
+    <string name="configs_empty_hint">用下方按钮或顶部菜单添加订阅或配置。</string>
+    <string name="configs_ping_all">全部测延迟</string>
+    <string name="configs_speed_all">测速</string>
+    <string name="configs_remove_failed">删除失效的</string>
+    <string name="configs_auto">自动选最快</string>
+    <string name="configs_auto_desc">由响应最快的配置承载连接；断开时由下一个接替</string>
+    <string name="configs_failed">无响应</string>
+    <string name="configs_sub_count">%d 个配置</string>
+    <string name="configs_sub_updating">正在更新…</string>
+    <string name="configs_sub_never">尚未更新</string>
+    <string name="configs_sub_updated">更新于 %s</string>
+    <string name="configs_sub_usage">已用 %1$s / %2$s</string>
+    <string name="configs_sub_expires">%s 到期</string>
+    <string name="configs_sub_auto">自动更新</string>
+    <string name="configs_sub_auto_desc">应用运行时每 %d 小时一次</string>
+    <string name="configs_public_title">公共 V2Ray 配置</string>
+    <string name="configs_public_desc">在 GitHub 上分享的免费配置。Freeport 会在你的网络上测试并使用最快的。它们属于陌生人，因此只用于浏览；没有 HTTPS 时不要传输任何隐私内容。</string>
+    <string name="configs_public_use">使用公共池</string>
+    <string name="configs_public_in_use">使用中</string>
+    <string name="subs_added_sub">%1$s：%2$d 个配置</string>
+    <string name="subs_added_configs">已添加 %d 个配置</string>
+    <string name="subs_nothing">未找到订阅链接或配置</string>
+    <string name="subs_failed">无法更新：%s</string>
+    <string name="configs_menu_add_sub">添加订阅</string>
+    <string name="configs_menu_add_config">手动添加配置</string>
+    <string name="configs_menu_update">立即更新</string>
+    <string name="configs_menu_copy_link">复制链接</string>
+    <string name="configs_menu_delete">删除</string>
+    <string name="configs_menu_test">测试延迟和速度</string>
+    <string name="configs_sub_left">剩余 %s</string>
+    <string name="configs_sub_unlimited">不限量</string>
+    <string name="configs_sub_days_left">剩余 %d 天</string>
+    <string name="configs_public_how">按下方按钮连接。Freeport 会选择在你的网络上测试过的最快配置。</string>
+    <string name="configs_status_connected">已连接</string>
+    <string name="configs_status_connecting">正在连接…</string>
+    <string name="configs_status_failed">无法连接</string>
+    <string name="configs_status_off">未连接</string>
+    <string name="configs_cancel">取消</string>
+    <string name="configs_manual_group">手动添加</string>
+    <string name="configs_menu_ping">测试延迟</string>
+    <string name="configs_menu_speed">测试速度</string>
+    <string name="configs_pool_note">Freeport 自己的配置，已在你的网络上测试。可以在此使用，但不能复制。</string>
+    <string name="configs_pool_empty">此网络上还没有测试过的配置。首次测试后会出现在这里。</string>
+    <string name="configs_qr_too_long">内容太长，无法生成二维码；请改为复制链接。</string>
+    <string name="configs_menu_qr">二维码</string>
+    <string name="configs_menu_scan">扫描二维码</string>
+    <string name="configs_menu_paste">从剪贴板导入</string>
+    <string name="configs_clipboard_empty">剪贴板中没有配置或订阅链接。</string>
+    <string name="configs_scan_prompt">将相机对准配置或订阅的二维码</string>
+</resources>
