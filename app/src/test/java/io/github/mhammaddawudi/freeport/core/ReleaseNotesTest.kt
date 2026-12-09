@@ -8,13 +8,13 @@ class ReleaseNotesTest {
 
     private val body = """
         en: Faster scans on every protocol.
-        fa: اسکن سریع‌تر روی همه پروتکل‌ها.
+        fa: Faster scans, in the app's own language.
         kmr: Lêgerîna bileztir.
     """.trimIndent()
 
     @Test
     fun picksTheAppsLanguage() {
-        assertEquals("اسکن سریع‌تر روی همه پروتکل‌ها.", ReleaseNotes.summary(body, "fa"))
+        assertEquals("Faster scans, in the app's own language.", ReleaseNotes.summary(body, "fa"))
     }
 
     @Test
@@ -40,7 +40,7 @@ class ReleaseNotesTest {
         // GitHub hides the tagged lines inside an HTML comment; the app reads the raw body.
         val release = """
             <!--
-            fa: سایفون و تور اضافه شدند.
+            fa: Psiphon and Tor, in the app's own language.
             en: Adds Psiphon and Tor.
             -->
 
@@ -48,9 +48,9 @@ class ReleaseNotesTest {
 
             Psiphon and Tor: two new protocols outside Cloudflare
             ---
-            فری‌پورت ۲.۵ منتشر شد
+            Freeport 2.5, second heading
         """.trimIndent()
-        assertEquals("سایفون و تور اضافه شدند.", ReleaseNotes.summary(release, "fa"))
+        assertEquals("Psiphon and Tor, in the app's own language.", ReleaseNotes.summary(release, "fa"))
         assertEquals("Adds Psiphon and Tor.", ReleaseNotes.summary(release, "kmr"))
     }
 }

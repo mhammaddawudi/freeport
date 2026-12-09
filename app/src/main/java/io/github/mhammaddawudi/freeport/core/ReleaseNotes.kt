@@ -12,6 +12,9 @@ package io.github.mhammaddawudi.freeport.core
 object ReleaseNotes {
 
     const val MAX_CHARS = 220
+
+    /** The comma of Persian and Kurdish text, where a cut may also fall. */
+    private const val ARABIC_COMMA = '\u060C'
     private val TAGGED = Regex("""^\s*([a-z]{2,3})\s*:\s*(.+)$""")
     private val MARKS = Regex("""[*_`#>]+|\[([^\]]*)]\([^)]*\)""")
 
@@ -33,7 +36,7 @@ object ReleaseNotes {
     private fun shorten(text: String): String {
         if (text.length <= MAX_CHARS) return text
         val cut = text.take(MAX_CHARS)
-        val end = maxOf(cut.lastIndexOf(". "), cut.lastIndexOf("، "), cut.lastIndexOf(' '))
-        return (if (end > MAX_CHARS / 2) cut.take(end + 1) else cut).trimEnd(' ', ',', '،') + "…"
+        val end = maxOf(cut.lastIndexOf(". "), cut.lastIndexOf("$ARABIC_COMMA "), cut.lastIndexOf(' '))
+        return (if (end > MAX_CHARS / 2) cut.take(end + 1) else cut).trimEnd(' ', ',', ARABIC_COMMA) + "…"
     }
 }

@@ -1,7 +1,13 @@
 # Freeport
 
-An Android VPN for Cloudflare WARP, built for networks that block it. English, Persian, Kurdish (Sorani) and Kurdî (Kurmanji)
-interface, four transports, per-app routing.
+A VPN for Cloudflare WARP, built for networks that block it: an Android app
+and a desktop app for Windows and macOS (`desktop/`). Per-app routing,
+several transports, and Psiphon, Tor and public V2Ray configs for when
+Cloudflare itself is out of reach.
+
+The interface ships in English, Persian, Kurdish (Sorani), Kurdish
+(Kurmanji) and Simplified Chinese, on both apps. Chinese was added in
+Android 3.3.2 and Desktop 1.3.2.
 
 ## What it does
 
