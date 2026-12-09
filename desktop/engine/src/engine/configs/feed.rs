@@ -15,8 +15,9 @@ use crate::engine::board::{self, BOARD};
 /// The configs that answered in the daily census, quickest first.
 const CENSUS: (&str, &str, &str) = ("mhammaddawudi/freeport", "configs", "alive.txt");
 /// Large, frequently refreshed, mixed-protocol collections.
-const SOURCES: [(&str, &str, &str); 6] = [
+const SOURCES: [(&str, &str, &str); 7] = [
     ("barry-far/V2ray-Config", "main", "All_Configs_Sub.txt"),
+    ("barry-far/V2ray-Config", "main", "Splitted-By-Protocol/trojan.txt"),
     ("MatinGhanbari/v2ray-configs", "main", "subscriptions/v2ray/all_sub.txt"),
     ("10ium/ScrapeAndCategorize", "main", "output_configs/Vless.txt"),
     ("mahdibland/V2RayAggregator", "master", "sub/sub_merge.txt"),

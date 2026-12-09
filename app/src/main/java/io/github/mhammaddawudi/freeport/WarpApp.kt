@@ -48,6 +48,19 @@ class WarpApp : Application() {
     lateinit var engine: WarpEngine
         private set
 
+    private val diagnosis by lazy {
+        io.github.mhammaddawudi.freeport.diagnosis.Diagnosis(CoreProvider.core, java.io.File(filesDir, "identity"))
+    }
+
+    /** Test builds: the network test; only while disconnected, so it never touches a session. */
+    fun runDiagnosis(): Boolean {
+        if (!BuildConfig.DIAGNOSIS || engine.state.value != io.github.mhammaddawudi.freeport.core.ConnectionState.Idle) return false
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO + io.github.mhammaddawudi.freeport.core.CrashGuard.handler("diagnosis")).launch {
+            diagnosis.run(settings.current())
+        }
+        return true
+    }
+
     /** The user's own V2Ray subscriptions and configs (the Configs tab). */
     /** The app's own config pool, for the V2Ray tab's public page; null in the simulated build. */
     var publicPool: io.github.mhammaddawudi.freeport.core.ConfigsTunnel? = null
@@ -145,5 +158,24 @@ class WarpApp : Application() {
         CoreLog.info("[*] Freeport ${BuildConfig.VERSION_NAME}${if (CoreProvider.isNative) "" else " · simulated core"}")
         io.github.mhammaddawudi.freeport.core.CrashGuard.reportLast(this)
         if (CoreProvider.isNative) subscriptions.startAutoUpdate()
+        preparePool()
+    }
+
+    /**
+     * A first V2Ray pool for this network in the background, so the tab lists
+     * configs and the first connection starts from tested ones. Skipped while
+     * a session is up: warming through it does the same, better.
+     */
+    fun preparePool() {
+        val pool = publicPool ?: return
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO + io.github.mhammaddawudi.freeport.core.CrashGuard.handler("first pool")).launch {
+            kotlinx.coroutines.delay(POOL_DELAY_MS)
+            if (engine.state.value == io.github.mhammaddawudi.freeport.core.ConnectionState.Idle) pool.prepare()
+        }
+    }
+
+    private companion object {
+        /** Lets the app finish starting before the sieve takes the line. */
+        const val POOL_DELAY_MS = 3_000L
     }
 }

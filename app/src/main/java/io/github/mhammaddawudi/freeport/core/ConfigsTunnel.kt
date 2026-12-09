@@ -8,6 +8,7 @@ import io.github.mhammaddawudi.freeport.core.configs.ShareLink
 import io.github.mhammaddawudi.freeport.core.configs.Xray
 import io.github.mhammaddawudi.freeport.core.configs.label
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -41,6 +42,9 @@ class ConfigsTunnel(
     @Volatile private var openedAt = 0L
     @Volatile private var deepAt = 0L
 
+    /** One pool build at a time: the first one in the background, or the one a connection needs. */
+    private val building = kotlinx.coroutines.sync.Mutex()
+
     override val name = "V2Ray configs"
     override val isAvailable: Boolean get() = xray.isAvailable
 
@@ -60,7 +64,10 @@ class ConfigsTunnel(
 
         // An old pool still mostly works and answers in seconds: it is tried
         // first, and rebuilt only when it is too thin or nothing in it carried.
-        if (pool.candidates(network).size < ConfigPool.MIN_HEALTHY) rebuild(network, timeoutMs)
+        // A first build already under way (see prepare) is waited for, not run twice.
+        building.withLock {
+            if (pool.candidates(network).size < ConfigPool.MIN_HEALTHY) rebuild(network, timeoutMs)
+        }
         if (tryPool(network, socksPort, started, timeoutMs)) return@withContext null
         if (pool.isStale(network) && System.currentTimeMillis() - started < timeoutMs / 2) {
             rebuild(network, timeoutMs - (System.currentTimeMillis() - started))
@@ -126,6 +133,28 @@ class ConfigsTunnel(
         log.info("[*] configs: fetching the lists through Psiphon")
         helpers += AutoCloseable { bootstrap.close() }
         return if (bootstrap.open(port, BOOTSTRAP_MS) == null) listOf(port) else emptyList()
+    }
+
+    /**
+     * Builds a first, small pool on a network that has none, before anyone
+     * presses connect: the V2Ray tab then lists configs, and the first
+     * connection starts from tested ones instead of sieving the lists itself.
+     */
+    suspend fun prepare() = withContext(Dispatchers.IO) {
+        if (!isAvailable || running != null || !building.tryLock()) return@withContext
+        try {
+            val network = NetworkKey.current(context)
+            if (pool.candidates(network).size >= ConfigPool.MIN_HEALTHY) return@withContext
+            log.info("[*] configs: building a first pool for this network")
+            val helpers = mutableListOf<AutoCloseable>()
+            try {
+                pool.refresh(network, FIRST_BUDGET_MS, via = { routesToGitHub(network, helpers) }, first = true)
+            } finally {
+                helpers.forEach { runCatching { it.close() } }
+            }
+        } finally {
+            building.unlock()
+        }
     }
 
     /**
@@ -202,6 +231,7 @@ class ConfigsTunnel(
         const val QUICK_DROP_MS = 5 * 60_000L
         const val BOOTSTRAP_MS = 60_000L
         const val BACKGROUND_BUDGET_MS = 300_000L
+        const val FIRST_BUDGET_MS = 90_000L
         const val DEEP_EVERY_MS = 6 * 3_600_000L
     }
 }

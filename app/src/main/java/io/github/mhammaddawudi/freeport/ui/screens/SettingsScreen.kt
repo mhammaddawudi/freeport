@@ -418,6 +418,23 @@ fun SettingsScreen(
                             }
                         },
                     )
+                    if (io.github.mhammaddawudi.freeport.BuildConfig.DIAGNOSIS) {
+                        // Test builds only, so the words are not translated.
+                        InfoRow(
+                            title = "Network test",
+                            value = "Run",
+                            glyph = GlyphKind.Pulse,
+                            onClick = {
+                                val app = context.applicationContext as io.github.mhammaddawudi.freeport.WarpApp
+                                val started = app.runDiagnosis()
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (started) "Network test started. Watch the Log tab (about 10 min)." else "Disconnect first, then run the test.",
+                                    android.widget.Toast.LENGTH_LONG,
+                                ).show()
+                            },
+                        )
+                    }
                     InfoRow(
                         title = stringResource(R.string.advanced_system_vpn),
                         value = stringResource(R.string.advanced_system_vpn_value),

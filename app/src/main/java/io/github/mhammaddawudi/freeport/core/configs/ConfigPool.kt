@@ -119,6 +119,8 @@ class ConfigPool(
         via: suspend () -> List<Int> = { emptyList() },
         /** In the background: more servers, more configs, longer downloads. */
         deep: Boolean = false,
+        /** The very first sieve on a network: a few good configs fast, the rest later. */
+        first: Boolean = false,
     ): Int =
         withContext(Dispatchers.Default) {
             val begun = clock()
@@ -130,7 +132,11 @@ class ConfigPool(
             // Fetching may have taken a while; testing gets what is left, and at least its share.
             val deadline = maxOf(begun + budgetMs, clock() + MIN_TEST_MS)
             log.info("[*] configs: knocking on ${pile.size} servers")
-            val want = if (deep) DEEP_WANT else Depth.QUICK
+            val want = when {
+                deep -> DEEP_WANT
+                first -> Depth.FIRST
+                else -> Depth.QUICK
+            }
             val open = tester.knock(pile, want.knock, KNOCK_BUDGET_MS)
             log.info("[*] configs: ${open.size} servers answered; testing them through xray")
 
@@ -197,6 +203,9 @@ class ConfigPool(
     private data class Depth(val knock: Int, val healthy: Int, val speedTested: Int, val windowMs: Long, val speedReserveMs: Long) {
         companion object {
             val QUICK = Depth(knock = 800, healthy = 40, speedTested = 12, windowMs = 3_000, speedReserveMs = 45_000)
+
+            /** The shared pool comes quickest first, so its head alone gives enough to connect in seconds. */
+            val FIRST = Depth(knock = 300, healthy = 12, speedTested = 4, windowMs = 2_500, speedReserveMs = 15_000)
         }
     }
 

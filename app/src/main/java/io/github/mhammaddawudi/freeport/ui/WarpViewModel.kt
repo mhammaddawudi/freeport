@@ -338,7 +338,9 @@ class WarpViewModel(application: Application) : AndroidViewModel(application) {
 
     /** The public pool on this network as the V2Ray tab shows it: names only, never the links. */
     suspend fun publicConfigs(): List<io.github.mhammaddawudi.freeport.core.configs.PublicNames.Listed> =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { warp.publicPool?.listing().orEmpty() }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            warp.publicPool?.listing().orEmpty().also { if (it.isEmpty()) warp.preparePool() }
+        }
 
     fun testSubscription(id: String, speed: Boolean) {
         val keys = subs.value.configs.filter { it.source == id }.map { it.key }

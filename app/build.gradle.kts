@@ -44,6 +44,8 @@ android {
         // learns its own fast edges per operator.
         val edgeBoardUrl = (project.findProperty("edgeBoardUrl") as String?).orEmpty().trimEnd('/')
         buildConfigField("String", "EDGE_BOARD_URL", "\"$edgeBoardUrl\"")
+        // Test builds only (-Pdiagnosis=true): the network test in advanced settings.
+        buildConfigField("boolean", "DIAGNOSIS", ((project.findProperty("diagnosis") as String?) == "true").toString())
     }
 
     // One apk per phone architecture plus a universal one. The per-ABI apks

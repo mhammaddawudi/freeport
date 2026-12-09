@@ -173,6 +173,7 @@ class ConfigFeed(
         /** Large, frequently refreshed, mixed-protocol collections. */
         val SOURCES = listOf(
             Source("barry-far/V2ray-Config", "main", "All_Configs_Sub.txt"),
+            Source("barry-far/V2ray-Config", "main", "Splitted-By-Protocol/trojan.txt"),
             Source("MatinGhanbari/v2ray-configs", "main", "subscriptions/v2ray/all_sub.txt"),
             Source("10ium/ScrapeAndCategorize", "main", "output_configs/Vless.txt"),
             Source("mahdibland/V2RayAggregator", "master", "sub/sub_merge.txt"),
