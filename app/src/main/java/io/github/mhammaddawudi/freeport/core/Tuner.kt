@@ -124,9 +124,12 @@ class Tuner(
             val explore = if (protocol == Protocol.WireGuard) emptyList() else EXPLORE
             val noizes = (listOf(first) + explore.filter { it in profiles }).distinct()
             val wide = if (protocol == Protocol.MasqueH3) listOf(Recipe(first, WIDE_H3_MTU)) else emptyList()
-            // A split ClientHello gets HTTP/2 past filters that read the server name.
-            val split = if (protocol == Protocol.MasqueH2) listOf(Recipe(first, fragment = true)) else emptyList()
-            return noizes.map { Recipe(it) } + wide + split
+            // HTTP/2 always splits its ClientHello: Iranian filters read the
+            // server name and hold a recognised tunnel to ~140 KB/s by day
+            // (7–140 KB/s plain against 300–650 split, MCI, 2026-12-09); at
+            // night it costs nothing, since only the handshake is split.
+            val split = protocol == Protocol.MasqueH2
+            return noizes.map { Recipe(it, fragment = split) } + wide
         }
 
         /** Smaller MASQUE packets, for paths that drop full-size ones after the handshake. */
@@ -159,8 +162,7 @@ class Tuner(
             val heavier = profiles.filter { strength(it) > strength(first) }.sortedBy { strength(it) }
             return (listOf(first) + heavier).flatMap { noize ->
                 listOfNotNull(
-                    Recipe(noize),
-                    if (split) Recipe(noize, fragment = true) else null,
+                    Recipe(noize, fragment = split),
                     if (narrow > 0) Recipe(noize, narrow, fragment = split) else null,
                 )
             }

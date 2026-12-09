@@ -22,16 +22,20 @@ class TunerTest {
     }
 
     @Test
+    fun `masque over http2 always splits its hello`() {
+        assertEquals(split(NoizeProfile.Firewall), tuner.recipeFor("m43211", Protocol.MasqueH2, NoizeProfile.Firewall))
+        assertEquals(Recipe(NoizeProfile.Firewall), tuner.recipeFor("m43211", Protocol.MasqueH3, NoizeProfile.Firewall))
+    }
+
+    @Test
     fun `a blocked default does not send masque to lighter profiles`() {
-        tuner.record("m43211", Protocol.MasqueH2, Recipe(NoizeProfile.Firewall), 0)
-        assertEquals(Recipe(NoizeProfile.Firewall, fragment = true), tuner.recipeFor("m43211", Protocol.MasqueH2, NoizeProfile.Firewall))
-        tuner.record("m43211", Protocol.MasqueH2, Recipe(NoizeProfile.Firewall, fragment = true), 0)
+        tuner.record("m43211", Protocol.MasqueH2, split(NoizeProfile.Firewall), 0)
         assertEquals(
             Recipe(NoizeProfile.Firewall, Tuner.NARROW_H2_MTU, fragment = true),
             tuner.recipeFor("m43211", Protocol.MasqueH2, NoizeProfile.Firewall),
         )
         tuner.record("m43211", Protocol.MasqueH2, Recipe(NoizeProfile.Firewall, Tuner.NARROW_H2_MTU, fragment = true), 0)
-        assertEquals(Recipe(NoizeProfile.Gfw), tuner.recipeFor("m43211", Protocol.MasqueH2, NoizeProfile.Firewall))
+        assertEquals(split(NoizeProfile.Gfw), tuner.recipeFor("m43211", Protocol.MasqueH2, NoizeProfile.Firewall))
     }
 
     @Test
@@ -57,25 +61,24 @@ class TunerTest {
 
     @Test
     fun `a slow masque profile makes way for a lighter one, and the fastest wins`() {
-        tuner.record("w", Protocol.MasqueH2, Recipe(NoizeProfile.Firewall), 300)
-        assertEquals(Recipe(NoizeProfile.Off), tuner.recipeFor("w", Protocol.MasqueH2, NoizeProfile.Firewall))
-        tuner.record("w", Protocol.MasqueH2, Recipe(NoizeProfile.Off), 0)
-        assertEquals(Recipe(NoizeProfile.Light), tuner.recipeFor("w", Protocol.MasqueH2, NoizeProfile.Firewall))
-        tuner.record("w", Protocol.MasqueH2, Recipe(NoizeProfile.Light), 900)
-        tuner.record("w", Protocol.MasqueH2, Recipe(NoizeProfile.Firewall, fragment = true), 200)
-        assertEquals(Recipe(NoizeProfile.Light), tuner.recipeFor("w", Protocol.MasqueH2, NoizeProfile.Firewall))
+        tuner.record("w", Protocol.MasqueH2, split(NoizeProfile.Firewall), 300)
+        assertEquals(split(NoizeProfile.Off), tuner.recipeFor("w", Protocol.MasqueH2, NoizeProfile.Firewall))
+        tuner.record("w", Protocol.MasqueH2, split(NoizeProfile.Off), 0)
+        assertEquals(split(NoizeProfile.Light), tuner.recipeFor("w", Protocol.MasqueH2, NoizeProfile.Firewall))
+        tuner.record("w", Protocol.MasqueH2, split(NoizeProfile.Light), 900)
+        assertEquals(split(NoizeProfile.Light), tuner.recipeFor("w", Protocol.MasqueH2, NoizeProfile.Firewall))
         assertEquals(900L, tuner.speedOf("w", Protocol.MasqueH2))
     }
 
     @Test
     fun `a good speed stops the search`() {
-        tuner.record("w", Protocol.MasqueH2, Recipe(NoizeProfile.Firewall), 2_400)
-        assertEquals(Recipe(NoizeProfile.Firewall), tuner.recipeFor("w", Protocol.MasqueH2, NoizeProfile.Firewall))
+        tuner.record("w", Protocol.MasqueH2, split(NoizeProfile.Firewall), 2_400)
+        assertEquals(split(NoizeProfile.Firewall), tuner.recipeFor("w", Protocol.MasqueH2, NoizeProfile.Firewall))
     }
 
     @Test
     fun `networks are kept apart and old numbers expire`() {
-        tuner.record("w", Protocol.MasqueH2, Recipe(NoizeProfile.Firewall), 2_400)
+        tuner.record("w", Protocol.MasqueH2, split(NoizeProfile.Firewall), 2_400)
         assertNull(tuner.speedOf("m43211", Protocol.MasqueH2))
         now += 8L * 24 * 60 * 60 * 1000
         assertNull(tuner.speedOf("w", Protocol.MasqueH2))
@@ -83,8 +86,8 @@ class TunerTest {
 
     @Test
     fun `a single failure halves a known speed`() {
-        tuner.record("w", Protocol.MasqueH2, Recipe(NoizeProfile.Firewall), 2_000)
-        tuner.record("w", Protocol.MasqueH2, Recipe(NoizeProfile.Firewall), 0)
+        tuner.record("w", Protocol.MasqueH2, split(NoizeProfile.Firewall), 2_000)
+        tuner.record("w", Protocol.MasqueH2, split(NoizeProfile.Firewall), 0)
         assertEquals(1_000L, tuner.speedOf("w", Protocol.MasqueH2))
     }
 
@@ -122,4 +125,6 @@ class TunerTest {
         tuner.record("w", Protocol.WireGuard, Recipe(NoizeProfile.Amnezia), 100)
         assertEquals(1_250L, tuner.recentSpeedOf("w", Protocol.WireGuard))
     }
+
+    private fun split(noize: NoizeProfile) = Recipe(noize, fragment = true)
 }

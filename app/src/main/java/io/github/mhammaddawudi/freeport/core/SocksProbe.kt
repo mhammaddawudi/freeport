@@ -65,6 +65,25 @@ object SocksProbe {
             TELEGRAM_DCS.any { dc -> carries(port, dc, timeoutMs) }
 
     /**
+     * Of [tries] fresh connections one after another, how many answered.
+     * A tunnel filtered in bursts lets one download through and drops most
+     * new connections, so every new reel waits; one download cannot tell.
+     * Stops as soon as too many have failed to reach [OPENS_NEEDED]. Blocking.
+     */
+    fun opens(port: Int, tries: Int = OPENS_TRIED, timeoutMs: Int = OPEN_TIMEOUT_MS): Int {
+        var opened = 0
+        for (index in 0 until tries) {
+            val (host, path) = OUTSIDE[index % OUTSIDE.size]
+            if (answers(port, host, path, timeoutMs)) opened++
+            if (opened + (tries - index - 1) < OPENS_NEEDED) break
+        }
+        return opened
+    }
+    const val OPENS_TRIED = 4
+    const val OPENS_NEEDED = 3
+    private const val OPEN_TIMEOUT_MS = 4_000
+
+    /**
      * Telegram's own data centres, by address: the app talks to these, not to
      * telegram.org, and a filter can stall them while web pages still load.
      * The proxy grants a CONNECT only once the TCP handshake with one is done.

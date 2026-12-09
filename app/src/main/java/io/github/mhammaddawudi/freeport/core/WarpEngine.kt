@@ -438,6 +438,40 @@ class WarpEngine(
      * Goes back to the fastest edge dropped as slow, once nothing faster came
      * up: a slow connection beats none. Null when there is none to go back to.
      */
+    /**
+     * Warp in warp for Automatic: run by the core on its own, judged like any
+     * edge, and kept only when it beats the slow one already found. Null when
+     * it did not come up or did not do better.
+     */
+    private suspend fun tryGool(base: WarpSettings, host: TunnelHost): Outcome? {
+        val settings = withFreePort(tuned(base.copy(protocol = Protocol.Gool)))
+        core.applyEnvironment(settings)
+        log.info("[*] automatic: trying ${Protocol.Gool.displayName}")
+        val outcome = runManaged(settings, host, viaAuto = true)
+        if (outcome.connected) return outcome
+        log.warn("[-] ${outcome.reason}")
+        return null
+    }
+
+    /** Why warp in warp is not worth keeping for Automatic, or null when it is. */
+    private suspend fun judgeManaged(settings: WarpSettings): String? {
+        val name = settings.protocol.displayName
+        val measured = ThroughputProbe.measure(settings.socksPort, JUDGE_BYTES, JUDGE_WINDOW_MS)
+            ?: ThroughputProbe.measure(settings.socksPort, JUDGE_BYTES, DEAD_CHECK_MS)
+            ?: return "$name opened but carried no data"
+        val kbps = measured.kbps
+        log.info("[*] $name delivers $kbps KB/s, first byte in ${measured.firstByteMs}ms")
+        val opened = withContext(Dispatchers.IO) { SocksProbe.opens(settings.socksPort) }
+        if (opened < SocksProbe.OPENS_NEEDED) return "$name: only $opened of ${SocksProbe.OPENS_TRIED} new connections opened"
+        if (!withContext(Dispatchers.IO) { SocksProbe.reaches(settings.socksPort) }) return "$name reaches Cloudflare but not the rest of the internet"
+        val slow = bestSlow
+        if (slow != null && kbps <= slow.kbps) return "$name carries $kbps KB/s, no better than ${slow.endpoint.socket} (${slow.kbps} KB/s)"
+        // It won here: tried first on this network next time, while it lasts.
+        cache.rememberAutoFallback(network, Protocol.Gool)
+        bestSlow = null
+        return null
+    }
+
     private suspend fun settleForSlow(host: TunnelHost): Outcome? {
         val slow = bestSlow ?: return null
         bestSlow = null
@@ -469,7 +503,15 @@ class WarpEngine(
         if (!settings.autoTune || settings.protocol.noizeProfiles.isEmpty() || settings.protocol == Protocol.Auto) return settings
         val recipe = tuner.recipeFor(network, settings.protocol, settings.effectiveNoize)
         if (recipe != Recipe(settings.effectiveNoize)) log.info("[*] tuning: ${settings.protocol.displayName} with ${recipe.id} on this network")
-        return settings.copy(noize = recipe.noize, masqueMtu = recipe.masqueMtu, fragmentEnabled = settings.fragmentEnabled || recipe.fragment)
+        val split = recipe.fragment && !settings.fragmentEnabled
+        return settings.copy(
+            noize = recipe.noize,
+            masqueMtu = recipe.masqueMtu,
+            fragmentEnabled = settings.fragmentEnabled || recipe.fragment,
+            // The tuner's split uses the size that carried best by day; one set by hand stays.
+            fragmentSize = if (split) TUNED_FRAGMENT_SIZE else settings.fragmentSize,
+            fragmentDelayMs = if (split) TUNED_FRAGMENT_DELAY_MS else settings.fragmentDelayMs,
+        )
     }
 
     /** What Automatic expects of [protocol] here: its measured best, or a prior. */
@@ -577,6 +619,12 @@ class WarpEngine(
         // did: that goes first, so a reconnect takes seconds, not a full scan.
         // The session looks back at WARP every few minutes ([watchDirect]).
         var triedFirst: Protocol? = null
+        if (!returning && cache.recallAutoFallback(network) == Protocol.Gool) {
+            log.info("[*] automatic: ${Protocol.Gool.displayName} carried best on this network last time, trying it first")
+            triedFirst = Protocol.Gool
+            tryGool(base, host)?.let { return it }
+            cache.rememberAutoFallback(network, null)
+        }
         if (!returning) {
             cache.recallAutoFallback(network)
                 // V2Ray belongs to its own tab; Automatic never connects with it.
@@ -606,6 +654,15 @@ class WarpEngine(
             findWarp(base, host, candidates, shared, identities, stalledAt, scan = !returning, round = round, failed = failed)?.let { outcome ->
                 if (outcome.connected) warpReturnMs = WARP_RETURN_MS
                 return outcome
+            }
+            // WireGuard and MASQUE did not carry well; warp in warp hides
+            // WireGuard inside WireGuard and often gets through where they
+            // stall (4 MB/s against H2's 140 KB/s, MCI by day, 2026-12-09).
+            if (round == 1 && !returning && triedFirst != Protocol.Gool) {
+                tryGool(base, host)?.let { outcome ->
+                    if (outcome.connected) warpReturnMs = WARP_RETURN_MS
+                    return outcome
+                }
             }
             // Everything that carried was slow: the fastest of them, now.
             settleForSlow(host)?.let { outcome ->
@@ -991,8 +1048,8 @@ class WarpEngine(
         }
     }
 
-    private suspend fun runManaged(settings: WarpSettings, host: TunnelHost): Outcome {
-        show(ConnectionState.Connecting(settings.protocol, null))
+    private suspend fun runManaged(settings: WarpSettings, host: TunnelHost, viaAuto: Boolean = false): Outcome {
+        show(ConnectionState.Connecting(settings.protocol, null, viaAuto))
         log.info("[*] handing the double hop to the core")
 
         if (!core.awaitProxyClosed(settings, PORT_RELEASE_MS)) {
@@ -1008,7 +1065,8 @@ class WarpEngine(
             core.awaitProxyReady(job, settings, MANAGED_STARTUP_MS)?.let { reason ->
                 return Outcome("core: $reason")
             }
-            return holdConnected(job, null, settings, host)
+            if (viaAuto) judgeManaged(settings)?.let { return Outcome(it) }
+            return holdConnected(job, null, settings, host, viaAuto)
         } finally {
             // Wait for the listener to actually go, so the next attempt scans
             // instead of finding this session's proxy still up and calling it
@@ -1040,6 +1098,11 @@ class WarpEngine(
         return try {
             tunnel.open(settings.socksPort, startup)?.let { reason ->
                 return Outcome("${tunnel.name}: $reason")
+            }
+            // Up is not the same as carrying: Psiphon reports a tunnel the
+            // moment it has one, even to a server that then passes nothing.
+            if (!reachesWithin(settings.socksPort, directReachMs(protocol))) {
+                return Outcome("${tunnel.name} came up but nothing outside answered through it")
             }
             holdDirect(tunnel, settings, host, viaAuto)
         } finally {
@@ -1113,7 +1176,9 @@ class WarpEngine(
             nextProbe = SystemClock.elapsedRealtime() + DIRECT_PROBE_MS
             // Traffic still arriving means it is alive; a test connection
             // under load could only time out and blame it.
-            if (traffic.moved() || core.carries(settings.socksPort)) {
+            // Real data from outside, not just a granted CONNECT; Tor's slow
+            // circuits only have to grant one.
+            if (traffic.moved() || directCarries(settings)) {
                 misses = 0
                 continue
             }
@@ -1127,6 +1192,23 @@ class WarpEngine(
                 )
             }
         }
+    }
+
+    private suspend fun directCarries(settings: WarpSettings): Boolean =
+        if (settings.protocol == Protocol.Tor) {
+            core.carries(settings.socksPort)
+        } else {
+            withContext(Dispatchers.IO) { SocksProbe.reaches(settings.socksPort) }
+        }
+
+    /** Whether real data comes back through [port] before [withinMs] runs out. */
+    private suspend fun reachesWithin(port: Int, withinMs: Long): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + withinMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (withContext(Dispatchers.IO) { SocksProbe.reaches(port) }) return true
+            delay(REACH_RETRY_MS)
+        }
+        return false
     }
 
     /**
@@ -1389,6 +1471,18 @@ class WarpEngine(
             forget(settings, viaAuto)
             cache.dropFromPool(cacheKey(settings), endpoint.socket)
             return Verdict("${endpoint.socket} reaches Cloudflare but not the rest of the internet", dead = true)
+        }
+        // One download can slip through a tunnel the filter drops in bursts;
+        // then most new connections hang and Instagram stalls on every reel.
+        // Automatic only: it has other protocols to move to, a hand-picked one does not.
+        if (viaAuto && !settling && settings.pinnedPeer.isBlank()) {
+            val opened = withContext(Dispatchers.IO) { SocksProbe.opens(settings.socksPort) }
+            if (opened < SocksProbe.OPENS_NEEDED) {
+                slowEdges += endpoint.socket
+                forget(settings, viaAuto)
+                cache.dropFromPool(cacheKey(settings), endpoint.socket)
+                return Verdict("${endpoint.socket}: only $opened of ${SocksProbe.OPENS_TRIED} new connections opened", dead = true)
+            }
         }
         val tested = endpoint.copy(rttMs = measured.firstByteMs)
         // Through the tunnel: the board is usually blocked on the open network.
@@ -1754,6 +1848,14 @@ class WarpEngine(
 
         /** Tried in this order when no Cloudflare edge answers at all. */
         val AUTO_FALLBACK = listOf(Protocol.Psiphon, Protocol.Tor)
+
+        /** 100-byte pieces 20 ms apart carried 647 KB/s where 40/10 gave 160–419 (MCI, by day). */
+        const val TUNED_FRAGMENT_SIZE = 100
+        const val TUNED_FRAGMENT_DELAY_MS = 20
+
+        /** How long a direct tunnel gets to show real data after it says it is up; Tor builds circuits slowly. */
+        fun directReachMs(protocol: Protocol): Long = if (protocol == Protocol.Tor) 60_000L else 25_000L
+        const val REACH_RETRY_MS = 500L
 
         /** Psiphon usually connects in 10–30 s; Tor through Snowflake can take two minutes. */
         const val PSIPHON_STARTUP_MS = 60_000L
