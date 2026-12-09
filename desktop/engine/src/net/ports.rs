@@ -108,6 +108,21 @@ pub async fn await_carrying(port: u16, within: Duration) -> bool {
     false
 }
 
+/// Waits until real data comes back from outside Cloudflare through the
+/// proxy on `port`, or `within` runs out. A core that says it is up can
+/// still carry nothing: Psiphon reports a tunnel to a server that then
+/// stalls, a V2Ray config answers its test and drops the rest.
+pub async fn await_reaching(port: u16, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        if timeout(deadline - Instant::now(), reaches(port)).await.unwrap_or(false) {
+            return true;
+        }
+        sleep(PROBE_EVERY).await;
+    }
+    false
+}
+
 /// Waits until `port` can be bound again, or `within` runs out.
 pub async fn await_released(port: u16, within: Duration) -> bool {
     let deadline = Instant::now() + within;
@@ -157,5 +172,27 @@ mod tests {
         let holding = proxy(false).await;
         assert!(!carries(holding).await);
         assert!(!await_carrying(holding, Duration::from_secs(1)).await);
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+
+    /// A proxy that takes connections and passes nothing back, like a core
+    /// that reports a tunnel to a server that has stalled.
+    #[tokio::test]
+    async fn a_silent_proxy_does_not_count_as_reaching() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                held.push(stream);
+            }
+        });
+        let started = Instant::now();
+        assert!(!await_reaching(port, Duration::from_secs(2)).await);
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 }

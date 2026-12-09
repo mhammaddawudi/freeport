@@ -544,6 +544,12 @@ impl Engine {
         if let Err(e) = started {
             return Outcome::failed(format!("{e:#}"));
         }
+        // Up is not the same as carrying: Psiphon reports a tunnel the
+        // moment it has one, even to a server that then passes nothing.
+        if !ports::await_reaching(port, direct_reach_within(protocol)).await {
+            self.stop_direct(protocol).await;
+            return Outcome::failed(format!("{} came up but nothing outside answered through it", protocol.name()));
+        }
         self.front.point_at(port);
         let since = Instant::now();
         let config = match protocol {
@@ -561,6 +567,10 @@ impl Engine {
         log::info!(target: "freeport", "[+] connected through {}", protocol.name());
         let _checks = Helper(tokio::spawn(self.clone().watch_exit(settings.clone(), port, None)));
         let _warm = (!protocol.is_v2ray()).then(|| Helper(tokio::spawn(self.clone().warm_configs(port))));
+        // The same reach check as a Cloudflare tunnel, so a session that
+        // goes silent ends instead of staying green. Tor is left out: its
+        // circuits are slow enough to miss the probe while still carrying.
+        let mut watch = (protocol != Protocol::Tor).then(|| Watch::new(port, None));
         let reason = loop {
             tokio::time::sleep(POLL).await;
             let alive = match protocol {
@@ -572,15 +582,24 @@ impl Engine {
             if !alive {
                 break format!("{} stopped", protocol.name());
             }
+            if let Some(watch) = watch.as_mut() {
+                if let Some(reason) = self.check_health(watch).await {
+                    break reason;
+                }
+            }
         };
         self.front.point_at(0);
+        self.stop_direct(protocol).await;
+        Outcome { reason, held: since.elapsed(), connected: true, rotate: false }
+    }
+
+    async fn stop_direct(&self, protocol: Protocol) {
         match protocol {
             Protocol::Tor => self.tor.stop().await,
             Protocol::Configs => self.configs.stop().await,
             Protocol::Mine => self.mine.stop().await,
             _ => self.relay.stop().await,
         }
-        Outcome { reason, held: since.elapsed(), connected: true, rotate: false }
     }
 
     /// While another session is up, keeps V2Ray's pool fresh through it, so
@@ -874,6 +893,12 @@ impl Verdict {
     fn dead(reason: String) -> Self {
         Self { reason, dead: true }
     }
+}
+
+/// How long a direct core gets to show real data after it says it is up.
+/// Tor builds its first circuits slowly.
+fn direct_reach_within(protocol: Protocol) -> Duration {
+    if protocol == Protocol::Tor { Duration::from_secs(60) } else { Duration::from_secs(25) }
 }
 
 fn names(protocols: &[Protocol]) -> String {
