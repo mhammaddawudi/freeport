@@ -123,8 +123,8 @@ fun HomeScreen(
             exitCountry = settings.exitCountry,
             onToggle = onRegionUnlock,
             onSelectCountry = onSelectExitCountry,
-            // Psiphon and Tor already leave from abroad; region unlock is for Cloudflare's exits.
-            enabled = !settings.protocol.isDirect,
+            // Tor and V2Ray leave where their servers are; Psiphon can be told where to leave.
+            enabled = !settings.protocol.isDirect || settings.protocol == Protocol.Psiphon,
         )
         AnimatedVisibility(
             visible = state is ConnectionState.Connected,

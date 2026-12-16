@@ -1,0 +1,15 @@
+diff --git a/warp/src/api.rs b/warp/src/api.rs
+index e2369a4..07167d6 100644
+--- a/warp/src/api.rs
++++ b/warp/src/api.rs
+@@ -605,6 +605,10 @@ pub async fn connect(
+         Some(listen) => crate::settings::set("WARP_HTTP_PROXY", listen.to_string()),
+         None => crate::settings::remove("WARP_HTTP_PROXY"),
+     }
++    // A MASQUE handshake made through a helper abroad (WARP_HANDSHAKE_VIA) starts fresh for this
++    // tunnel, and the helper it started stops with it rather than outliving the call.
++    crate::handoff::forget();
++    let _handoff = crate::handoff::session();
+     // Held for this one tunnel, from before it comes up until it ends; a cancel lets them go at once,
+     // so the next tunnel can bind them as soon as this call returns. One that breaks ends it.
+     let attempt = async {

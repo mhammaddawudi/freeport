@@ -113,6 +113,18 @@ pub fn mine_test(session: State<'_, Shared>, source: Option<String>, keys: Vec<S
     Ok(())
 }
 
+/// The public config picked from the list; None for automatic.
+#[tauri::command]
+pub fn public_pinned(session: State<'_, Shared>) -> Option<String> {
+    session.engine().ok().and_then(|engine| engine.pinned_public())
+}
+
+/// Picks a public config, or automatic with None; the window reconnects a live session.
+#[tauri::command]
+pub fn public_pin(session: State<'_, Shared>, id: Option<String>) -> Result<(), String> {
+    session.engine().map(|engine| engine.pin_public(id)).map_err(|error| format!("{error:#}"))
+}
+
 #[tauri::command]
 pub fn public_configs(session: State<'_, Shared>) -> Vec<Listed> {
     session.engine().map(|engine| engine.public_configs()).unwrap_or_default()

@@ -47,6 +47,8 @@ pub struct Configs {
     deep_at: Mutex<Option<Instant>>,
     /// One sieve at a time: a background one and a connect must not race.
     sieving: tokio::sync::Mutex<()>,
+    /// The config picked from the list, by [`names::id_of`]; None for automatic.
+    pinned: Mutex<Option<String>>,
 }
 
 impl Default for Configs {
@@ -57,11 +59,42 @@ impl Default for Configs {
             current: Mutex::new(None),
             deep_at: Mutex::new(None),
             sieving: tokio::sync::Mutex::new(()),
+            pinned: Mutex::new(if cfg!(test) { None } else { read_pin() }),
         }
     }
 }
 
+fn pin_file() -> Option<std::path::PathBuf> {
+    xray::folder().ok().map(|dir| dir.join("pinned.txt"))
+}
+
+fn read_pin() -> Option<String> {
+    pin_file()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| text.trim().to_string())
+        .filter(|id| !id.is_empty())
+}
+
 impl Configs {
+    /// The config picked from the list; None for automatic.
+    pub fn pinned(&self) -> Option<String> {
+        self.pinned.lock().clone()
+    }
+
+    /// Picks a config by its id, or automatic with None. Kept across restarts.
+    pub fn pin(&self, id: Option<String>) {
+        let id = id.filter(|id| !id.is_empty());
+        if let Some(path) = pin_file() {
+            let _ = match &id {
+                Some(id) => std::fs::write(path, id),
+                None => std::fs::remove_file(path),
+            };
+        }
+        *self.pinned.lock() = id;
+        // Leaving a config by choice is not its failure.
+        self.current.lock().take();
+    }
+
     /// Whether tested configs are at hand, so a connect takes seconds, not minutes.
     pub fn is_ready(&self) -> bool {
         !self.pool.is_stale()
@@ -100,6 +133,15 @@ impl Configs {
                 let via: Vec<u16> = helper.as_ref().map(|(port, _)| *port).into_iter().chain(via.iter().copied()).collect();
                 self.pool.refresh(within.saturating_sub(TRY_RESERVE), &via, pool::QUICK).await;
             }
+        }
+        // A picked config goes first; when it does not carry, the pool takes over.
+        if let Some(link) = self.pinned().and_then(|id| self.pool.find(&id)) {
+            if self.try_link(&link, port).await.is_some() {
+                *self.current.lock() = Some((link, Instant::now()));
+                return Ok(());
+            }
+            log::warn!(target: "freeport", "[-] configs: the chosen config did not carry; picking automatically");
+            self.pool.mark_failed(&link);
         }
         // The quickest config that carries video now; a slower one that
         // works is kept in hand in case nothing better turns up.

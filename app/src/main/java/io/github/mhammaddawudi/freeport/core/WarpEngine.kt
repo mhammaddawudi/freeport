@@ -133,6 +133,20 @@ class WarpEngine(
     }
 
     private val identityDir = File(context.filesDir, "identity").apply { mkdirs() }
+
+    init {
+        // Where the core keeps the state of the Psiphon it starts itself for
+        // a MASQUE handshake abroad (see NativeExit), and where that client is.
+        core.setFixed("WARP_CONFIG", File(identityDir, "warp.toml").absolutePath)
+        core.setFixed("WARP_NATIVE_LIB_DIR", context.applicationInfo.nativeLibraryDir)
+        // The bundled client predates the CDN-fronted protocols the core
+        // offers by default, and refuses the whole list. Fronting is not
+        // needed here: Psiphon is dialled through a tunnel to Cloudflare.
+        core.setFixed("WARP_PSIPHON_MODE", "direct")
+    }
+
+    /** The core's own way to the exit country failed this session; Psiphon carries it instead. */
+    @Volatile private var nativeExitFailed = false
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CrashGuard.handler("engine") { error ->
             // A session that died of an exception would otherwise sit on its last state forever.
@@ -373,6 +387,7 @@ class WarpEngine(
         rotations = 0
         bestSlow = null
         carryOver = null
+        nativeExitFailed = false
         refreshes.clear()
         seamless.clear()
         returningToWarp = false
@@ -380,7 +395,7 @@ class WarpEngine(
         try {
             while (true) {
                 network = networkOf()
-                val chosen = settings.current()
+                val chosen = settings.current().let { if (nativeExitFailed) it.copy(nativeExit = false) else it }
                 // After a few failures in a row, try another transport. A
                 // network that blocks one of them usually still carries
                 // another, and the person cannot be expected to know which.
@@ -994,7 +1009,10 @@ class WarpEngine(
         startupMs: Long = TUNNEL_STARTUP_MS,
         viaAuto: Boolean = false,
     ): Outcome {
-        val outcome = openTunnel(identity, endpoint, settings, host, startupMs, viaAuto)
+        // A handshake made through Psiphon abroad waits for Psiphon first.
+        val budget = if (NativeExit.handoff(settings) != null) maxOf(startupMs, HANDOFF_STARTUP_MS) else startupMs
+        val outcome = openTunnel(identity, endpoint, settings, host, budget, viaAuto)
+        noteNativeExit(settings, outcome)
         // The edge answered and then nothing came through: counted against
         // this disguise on this network, so the next try steps it up.
         if (!outcome.connected && !outcome.rotate && !REFUSED.containsMatchIn(outcome.reason)) {
@@ -1048,7 +1066,17 @@ class WarpEngine(
         }
     }
 
-    private suspend fun runManaged(settings: WarpSettings, host: TunnelHost, viaAuto: Boolean = false): Outcome {
+    private suspend fun runManaged(settings: WarpSettings, host: TunnelHost, viaAuto: Boolean = false): Outcome =
+        runManagedOnce(settings, host, viaAuto).also { noteNativeExit(settings, it) }
+
+    /** After the core failed to reach the exit country by itself, the rest of the session uses Psiphon. */
+    private fun noteNativeExit(settings: WarpSettings, outcome: Outcome) {
+        if (outcome.connected || !NativeExit.covers(settings) || nativeExitFailed) return
+        nativeExitFailed = true
+        log.warn("[-] ${settings.protocol.displayName} could not exit in ${settings.exitCountry} by itself; Psiphon carries the exit from here")
+    }
+
+    private suspend fun runManagedOnce(settings: WarpSettings, host: TunnelHost, viaAuto: Boolean): Outcome {
         show(ConnectionState.Connecting(settings.protocol, null, viaAuto))
         log.info("[*] handing the double hop to the core")
 
@@ -1083,10 +1111,16 @@ class WarpEngine(
      * device to it, and watches it. Names are resolved at the far end
      * (neither carries UDP), and there is no edge to judge or remember.
      */
+    /** The region Psiphon is asked to leave from: the home screen's pick, when Psiphon was chosen by hand. */
+    internal fun psiphonRegion(settings: WarpSettings, viaAuto: Boolean): String =
+        if (!viaAuto && settings.protocol == Protocol.Psiphon && settings.regionUnlock) settings.exitCountry else ""
+
     private suspend fun runDirect(settings: WarpSettings, host: TunnelHost, viaAuto: Boolean = false): Outcome {
         val protocol = settings.protocol
         val tunnel = direct[protocol]?.takeIf { it.isAvailable }
             ?: return Outcome("${protocol.displayName} is not in this build")
+        // Psiphon chosen by hand leaves from the region picked on the home screen.
+        (tunnel as? PsiphonDirect)?.country = psiphonRegion(settings, viaAuto)
         show(ConnectionState.Connecting(protocol, null, viaAuto))
         val startup = when (protocol) {
             Protocol.Tor -> TOR_STARTUP_MS
@@ -1615,6 +1649,10 @@ class WarpEngine(
      */
     private suspend fun startRelay(settings: WarpSettings, endpoint: Endpoint?, viaAuto: Boolean): RelayStart {
         if (!settings.regionUnlock) return RelayStart.Off
+        if (NativeExit.covers(settings)) {
+            log.info("[*] the tunnel itself exits in ${settings.exitCountry}; no relay behind it")
+            return RelayStart.Off
+        }
         val relay = relay ?: return RelayStart.Failed("region unlock is on, but this build has no psiphon client")
         if (!relay.isAvailable) return RelayStart.Failed("region unlock is on, but this build has no psiphon client")
         show(ConnectionState.Connecting(settings.protocol, endpoint, viaAuto, relaying = true))
@@ -1735,6 +1773,9 @@ class WarpEngine(
         const val ATTEMPTS_PER_TRANSPORT = 2
         /** A direct tunnel should be serving within this long, or it is stuck. */
         const val TUNNEL_STARTUP_MS = 75_000L
+
+        /** A MASQUE handshake made through Psiphon abroad: Psiphon starts first. */
+        const val HANDOFF_STARTUP_MS = 150_000L
         /**
          * Through Automatic, an edge that answered the scan but carries
          * nothing within this is passed over for the next protocol.

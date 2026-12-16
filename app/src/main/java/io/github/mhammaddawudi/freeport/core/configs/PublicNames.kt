@@ -9,7 +9,10 @@ import io.github.mhammaddawudi.freeport.core.subs.UserConfig
  */
 object PublicNames {
 
-    data class Listed(val name: String, val delayMs: Long, val kbps: Long)
+    /** [id] names the config for a pick without giving its link away. */
+    data class Listed(val name: String, val delayMs: Long, val kbps: Long, val id: String = "")
+
+    fun idOf(link: ShareLink): String = ShareLink.hashOf(link.key)
 
     fun of(index: Int, link: ShareLink): String =
         listOf("Freeport ${index + 1}", flagOf(UserConfig.nameOf(link))).filter { it.isNotEmpty() }.joinToString(" ")

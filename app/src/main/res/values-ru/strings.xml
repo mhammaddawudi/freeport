@@ -1,0 +1,269 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Russian. -->
+<resources>
+    <string name="app_name">Freeport</string>
+    <string name="core_missing">Ядро не загрузилось — загляните в журнал</string>
+
+    <string name="tab_home">Подключение</string>
+    <string name="tab_settings">Настройки</string>
+    <string name="tab_logs">Журнал</string>
+
+    <string name="state_idle">Не подключено</string>
+    <string name="state_preparing">Подготовка</string>
+    <string name="state_scanning">Поиск маршрута</string>
+    <string name="state_connecting">Открытие туннеля</string>
+    <string name="state_connected">Подключено</string>
+    <string name="state_reconnecting">Переподключение</string>
+    <string name="state_failed">Не удалось подключиться</string>
+
+    <string name="action_connect">Подключить</string>
+    <string name="action_disconnect">Отключить</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_reconnect">Ещё раз</string>
+
+    <string name="notification_channel_name">Состояние туннеля</string>
+    <string name="notification_channel_description">Показывает, работает ли туннель.</string>
+    <string name="vpn_permission_denied">Android нужно разрешение VPN, чтобы пропускать трафик.</string>
+
+    <string name="settings_title">Настройки</string>
+    <string name="settings_changes_pending">Изменения вступят в силу при следующем подключении</string>
+
+    <string name="section_routing">Маршрутизация</string>
+    <string name="routing_apps_title">Приложения в туннеле</string>
+    <string name="routing_apps_none">Нет</string>
+    <string name="routing_apps_count">Приложений: %1$d</string>
+    <string name="routing_whole">Всё устройство</string>
+    <string name="routing_whole_desc">Трафик всех приложений идёт через туннель.</string>
+    <string name="routing_selected">Выбранные приложения</string>
+    <string name="routing_selected_desc">Через туннель идут только выбранные приложения.</string>
+
+    <string name="section_tunnel">Туннель</string>
+    <string name="tunnel_scan">Режим сканирования</string>
+    <string name="tunnel_noize">Обфускация</string>
+    <string name="tunnel_ip">IP</string>
+
+    <string name="section_appearance">Внешний вид</string>
+    <string name="label_language">Язык</string>
+    <string name="label_theme">Тема</string>
+    <string name="theme_dark">Тёмная</string>
+    <string name="theme_light">Светлая</string>
+    <string name="theme_system">Как в системе</string>
+    <string name="telegram_channel">Канал в Telegram</string>
+    <string name="language_title">Язык приложения</string>
+    <string name="language_kurdish">کوردی</string>
+    <string name="language_kurmanji">Kurdî</string>
+    <string name="language_english">English</string>
+    <string name="language_persian">فارسی</string>
+    <string name="language_chinese">简体中文</string>
+    <string name="language_russian">Русский</string>
+
+    <string name="section_advanced">Дополнительно</string>
+    <string name="advanced_title">Тонкие настройки</string>
+    <string name="advanced_subtitle">Порты, фрагментация, keepalive, закреплённый сервер</string>
+    <string name="advanced_socks_port">Порт SOCKS5</string>
+    <string name="advanced_http_proxy">HTTP-прокси</string>
+    <string name="advanced_http_proxy_desc">Для приложений, которые понимают только HTTP-прокси</string>
+    <string name="advanced_http_port">Порт HTTP</string>
+    <string name="advanced_fragment">Фрагментировать TLS hello</string>
+    <string name="advanced_fragment_desc">Делит рукопожатие, чтобы имя сайта не попало в один пакет</string>
+    <string name="advanced_fragment_tcp_only">Только для MASQUE H2, который работает поверх TCP</string>
+    <string name="advanced_fragment_size">Размер фрагмента</string>
+    <string name="advanced_fragment_delay">Задержка фрагментов</string>
+    <string name="advanced_ech">Зашифрованный hello (ECH)</string>
+    <string name="advanced_ech_desc">Получает конфигурацию ECH перед рукопожатием</string>
+    <string name="advanced_keepalive">Keepalive</string>
+    <string name="advanced_bypass_lan">В обход локальной сети</string>
+    <string name="advanced_bypass_lan_desc">Принтеры и роутер остаются доступны</string>
+    <string name="advanced_bypass_lan_needs13">Нужен Android 13 или новее</string>
+    <string name="advanced_peer">Закреплённый сервер</string>
+    <string name="advanced_peer_helper">Сканирование полностью пропускается. Оставьте пустым, чтобы сканировать.</string>
+    <string name="advanced_peer_error">Ожидается ip:порт</string>
+    <string name="advanced_port_helper">Слушает на 127.0.0.1</string>
+    <string name="advanced_port_error">Укажите порт от 1024 до 65535</string>
+    <string name="advanced_port_conflict">Уже занят другим прокси</string>
+    <string name="advanced_battery">Ограничения батареи</string>
+    <string name="advanced_battery_value">Настройки</string>
+    <string name="advanced_system_vpn">Системные настройки VPN</string>
+    <string name="advanced_system_vpn_value">Система</string>
+
+    <string name="section_about">О приложении</string>
+    <string name="about_core">Ядро</string>
+    <string name="about_core_mock">Имитация ядра</string>
+    <string name="about_capture">Перехват трафика</string>
+    <string name="about_capture_proxy">Только прокси</string>
+    <string name="about_device">Устройство</string>
+    <string name="about_device_none">Ещё не зарегистрировано</string>
+    <string name="about_license">Лицензия</string>
+    <string name="about_developer">Разработчик</string>
+
+    <string name="apps_title">Приложения в туннеле</string>
+    <string name="apps_selected">Выбрано: %1$d</string>
+    <string name="apps_search">Поиск приложений</string>
+
+    <string name="logs_title">Журнал</string>
+    <string name="logs_subtitle">Строк: %1$d</string>
+    <string name="logs_follow">Следить</string>
+    <string name="logs_copy">Копировать</string>
+    <string name="logs_clear">Очистить</string>
+    <string name="logs_empty">Журнал пока пуст</string>
+    <string name="logs_empty_hint">Подключитесь, чтобы увидеть работу</string>
+
+    <string name="sheet_scan_title">Режим сканирования</string>
+    <string name="sheet_scan_subtitle">Насколько тщательно искать открытый маршрут</string>
+    <string name="sheet_noize_title">Обфускация</string>
+    <string name="sheet_noize_subtitle">Заполнение, которое меняет форму трафика</string>
+    <string name="sheet_ip_title">Семейство IP</string>
+    <string name="sheet_ip_subtitle">Какие адреса проверять</string>
+
+    <string name="scan_turbo">Быстрый</string>
+    <string name="scan_turbo_desc">Останавливается на первом ответившем маршруте.</string>
+    <string name="scan_smart">Умный</string>
+    <string name="scan_smart_desc">Широко и быстро: через несколько секунд после первого ответа</string>
+    <string name="scan_balanced">Сбалансированный</string>
+    <string name="scan_balanced_desc">Ждёт несколько маршрутов перед выбором. Подключается дольше.</string>
+    <string name="scan_thorough">Тщательный</string>
+    <string name="scan_thorough_desc">Проверяет целые диапазоны, когда всё выглядит заблокированным.</string>
+    <string name="scan_stealth">Тихий</string>
+    <string name="scan_stealth_desc">Мало проб за раз, для сетей под наблюдением.</string>
+    <string name="scan_ironclad">Надёжный</string>
+    <string name="scan_ironclad_desc">Открывает настоящий туннель и проверяет каждого кандидата.</string>
+
+    <string name="noize_off">Выкл.</string>
+    <string name="noize_off_desc">Без заполнения. Быстрее всего, легче всего распознать.</string>
+    <string name="noize_light">Лёгкая</string>
+    <string name="noize_light_desc">Небольшое изменение формы трафика.</string>
+    <string name="noize_firewall">Обычная</string>
+    <string name="noize_firewall_desc">Сбалансированная. Проходит, почти не теряя скорости.</string>
+    <string name="noize_heavy">Сильная</string>
+    <string name="noize_heavy_desc">Самый тяжёлый профиль, против глубокой инспекции.</string>
+    <string name="noize_balanced">Сбалансированная</string>
+    <string name="noize_balanced_desc">Профиль WireGuard по умолчанию.</string>
+    <string name="noize_aggressive">Агрессивная</string>
+    <string name="noize_aggressive_desc">Самое сильное заполнение WireGuard.</string>
+    <string name="noize_amnezia">AmneziaWG</string>
+    <string name="noize_amnezia_desc">Мусорные пакеты перед рукопожатием, как их отправляет приложение AmneziaWG.</string>
+
+    <string name="ip_v4">IPv4</string>
+    <string name="ip_v6">IPv6</string>
+    <string name="ip_dual">Оба</string>
+    <string name="protocol_auto">Автоматически</string>
+
+    <!-- iPhone export -->
+    <string name="section_share">Поделиться</string>
+
+    <!-- Home: protocols and speed -->
+    <string name="scan_swift">Шустрый</string>
+    <string name="scan_swift_desc">По умолчанию. Берёт самый быстрый из первых ответивших маршрутов.</string>
+    <string name="protocol_trait_masque">HTTP/3 · самый быстрый</string>
+    <string name="protocol_trait_masque_h2">TCP · труднее всего заблокировать</string>
+    <string name="protocol_trait_wireguard">UDP · наименьшая задержка</string>
+    <string name="protocol_trait_gool">Два прыжка · максимум приватности</string>
+    <string name="protocol_trait_psiphon">Вне Cloudflare · без лимита</string>
+    <string name="protocol_trait_configs">Публичные конфиги · проверены здесь, используется быстрейший</string>
+    <string name="protocol_trait_tor">Snowflake · последний вариант, медленно</string>
+    <string name="protocol_live">В сети</string>
+    <string name="auto_via">Автоматически выбран %1$s</string>
+
+    <!-- Region unlock -->
+    <string name="region_unlock">Смена региона</string>
+    <string name="region_unlock_not_needed">Уже выходит за границей</string>
+    <string name="region_any">Быстрейший</string>
+    <string name="state_relaying">Перенос выхода за границу</string>
+
+    <!-- In-app update -->
+    <string name="update_title">Вышел Freeport %1$s</string>
+    <string name="update_subtitle">Готово к установке · %1$s</string>
+    <string name="update_install">Обновить</string>
+    <string name="update_later">Позже</string>
+    <string name="update_download">Скачать</string>
+    <string name="update_size">Размер: %1$s</string>
+    <string name="update_downloading">Загрузка… %1$d%%</string>
+    <string name="update_ready">Установить</string>
+    <string name="update_ready_subtitle">Сохранено в «Загрузки». Нажмите «Установить», затем файл Freeport</string>
+    <string name="update_failed">Загрузка прервалась: %1$s</string>
+    <string name="update_retry">Повторить</string>
+    <string name="update_notes">Что нового</string>
+    <string name="update_allow_installs">Разрешите Freeport устанавливать обновления и снова нажмите «Установить»</string>
+    <string name="tunnel_auto_tune">Оптимизировать автоматически</string>
+    <string name="tunnel_auto_tune_desc">Измеряет каждую сеть и выбирает обфускацию, которая пропускает больше всего</string>
+    <string name="lan_share">Раздать по Wi-Fi</string>
+    <string name="lan_share_desc">Устройства в той же сети Wi-Fi или в точке доступа этого телефона могут использовать туннель как прокси. Им может воспользоваться любой в этой сети.</string>
+    <string name="lan_share_no_wifi">Нет Wi-Fi</string>
+    <string name="lan_share_hint">Укажите этот адрес как прокси на другом устройстве. Нажмите, чтобы скопировать.</string>
+    <string name="lan_share_waiting">Запустится при подключении.</string>
+    <string name="routing_apps_only">Только эти</string>
+    <string name="routing_apps_except">Все, кроме этих</string>
+    <string name="routing_apps_only_desc">Через туннель идут только выбранные приложения; остальные используют обычный интернет.</string>
+    <string name="routing_apps_except_desc">Через туннель идут все приложения, кроме выбранных, — они используют обычный интернет.</string>
+    <string name="routing_apps_excluded_title">Приложения вне туннеля</string>
+    <string name="mode_vpn">VPN</string>
+    <string name="mode_proxy">Только прокси</string>
+    <string name="mode_vpn_desc">Freeport становится VPN телефона и пропускает выбранные ниже приложения.</string>
+    <string name="mode_proxy_desc">Freeport не занимает слот VPN, поэтому другое VPN-приложение, например Rethink, остаётся включённым. Направьте его или любое приложение на прокси ниже. В другом VPN-приложении исключите сам Freeport из его туннеля.</string>
+    <string name="mode_proxy_socks">Адрес SOCKS5</string>
+    <string name="mode_proxy_http">Адрес HTTP</string>
+    <string name="section_connection_mode">Режим подключения</string>
+    <string name="tab_configs">V2Ray</string>
+    <string name="configs_title">V2Ray</string>
+    <string name="configs_subtitle">Конфигов: %1$d · подписок: %2$d</string>
+    <string name="configs_add_title">Ссылка подписки или конфиг</string>
+    <string name="configs_add_helper">Адрес подписки (https://…) или ссылка vless, vmess, trojan или ss</string>
+    <string name="configs_add">Добавить</string>
+    <string name="configs_paste">Вставить из буфера</string>
+    <string name="configs_section_subs">Подписки</string>
+    <string name="configs_section_mine">Мои конфиги</string>
+    <string name="configs_section_public">Публичный пул V2Ray</string>
+    <string name="configs_update_all">Обновить все</string>
+    <string name="configs_testing">Проверка…</string>
+    <string name="configs_empty">Конфигов пока нет</string>
+    <string name="configs_empty_hint">Добавьте подписку или конфиг кнопками ниже или из меню сверху.</string>
+    <string name="configs_ping_all">Пинг всех</string>
+    <string name="configs_speed_all">Тест скорости</string>
+    <string name="configs_remove_failed">Удалить нерабочие</string>
+    <string name="configs_auto">Самый быстрый автоматически</string>
+    <string name="configs_auto_desc">Подключение несёт самый быстрый ответивший конфиг; если он отвалится, его заменит следующий</string>
+    <string name="configs_failed">Не ответил</string>
+    <string name="configs_sub_count">Конфигов: %d</string>
+    <string name="configs_sub_updating">Обновление…</string>
+    <string name="configs_sub_never">Ещё не обновлялась</string>
+    <string name="configs_sub_updated">Обновлено %s</string>
+    <string name="configs_sub_usage">Использовано %1$s из %2$s</string>
+    <string name="configs_sub_expires">истекает %s</string>
+    <string name="configs_sub_auto">Обновлять автоматически</string>
+    <string name="configs_sub_auto_desc">Каждые %d ч, пока приложение работает</string>
+    <string name="configs_public_title">Публичные конфиги V2Ray</string>
+    <string name="configs_public_desc">Бесплатные конфиги, опубликованные на GitHub. Freeport проверяет их в вашей сети и использует самый быстрый. Они принадлежат незнакомцам, поэтому используйте их для просмотра сайтов, а не для чего-то личного без HTTPS.</string>
+    <string name="configs_public_use">Использовать публичный пул</string>
+    <string name="configs_public_in_use">Используется</string>
+    <string name="subs_added_sub">%1$s: конфигов %2$d</string>
+    <string name="subs_added_configs">Добавлено конфигов: %d</string>
+    <string name="subs_nothing">Ссылка подписки или конфиг не найдены</string>
+    <string name="subs_failed">Не удалось обновить: %s</string>
+    <string name="configs_menu_add_sub">Добавить подписку</string>
+    <string name="configs_menu_add_config">Добавить конфиг вручную</string>
+    <string name="configs_menu_update">Обновить сейчас</string>
+    <string name="configs_menu_copy_link">Копировать ссылку</string>
+    <string name="configs_menu_delete">Удалить</string>
+    <string name="configs_menu_test">Проверить пинг и скорость</string>
+    <string name="configs_sub_left">Осталось %s</string>
+    <string name="configs_sub_unlimited">Без лимита</string>
+    <string name="configs_sub_days_left">Осталось дней: %d</string>
+    <string name="configs_public_how">Нажмите кнопку ниже, чтобы подключиться. Оставьте «Автоматически» для самого быстрого проверенного конфига или нажмите на конфиг, чтобы использовать его.</string>
+    <string name="configs_status_connected">Подключено</string>
+    <string name="configs_status_connecting">Подключение…</string>
+    <string name="configs_status_failed">Не удалось подключиться</string>
+    <string name="configs_status_off">Не подключено</string>
+    <string name="configs_cancel">Отмена</string>
+    <string name="configs_manual_group">Добавлены вручную</string>
+    <string name="configs_menu_ping">Проверить пинг</string>
+    <string name="configs_menu_speed">Проверить скорость</string>
+    <string name="configs_public_auto_hint">Самый быстрый конфиг, работающий в вашей сети, выбирается автоматически.</string>
+    <string name="configs_pool_note">Собственные конфиги Freeport, проверенные в вашей сети. Ими можно пользоваться здесь, но нельзя скопировать.</string>
+    <string name="configs_pool_empty">В этой сети ещё нет проверенных конфигов. Они появятся после первой проверки.</string>
+    <string name="configs_qr_too_long">Слишком длинно для QR-кода; скопируйте ссылку.</string>
+    <string name="configs_menu_qr">QR-код</string>
+    <string name="configs_menu_scan">Сканировать QR-код</string>
+    <string name="configs_menu_paste">Импорт из буфера</string>
+    <string name="configs_clipboard_empty">В буфере нет конфига или ссылки подписки.</string>
+    <string name="configs_scan_prompt">Наведите камеру на QR-код конфига или подписки</string>
+</resources>

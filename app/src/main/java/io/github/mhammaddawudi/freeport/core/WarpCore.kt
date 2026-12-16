@@ -28,6 +28,12 @@ interface WarpCore {
      */
     suspend fun applyEnvironment(settings: WarpSettings)
 
+    /**
+     * A switch that stays the same for the whole process, such as where the
+     * identity lives or where the bundled Psiphon client is.
+     */
+    fun setFixed(name: String, value: String) = Unit
+
     /** The core's own version string, or null when the library is missing. */
     suspend fun version(): String?
 

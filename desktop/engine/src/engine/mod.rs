@@ -10,6 +10,7 @@ mod upgrade;
 mod core;
 mod health;
 mod probe;
+mod native_exit;
 mod relay;
 pub mod configs;
 pub mod tor;
@@ -133,6 +134,8 @@ pub struct Engine {
     /// Each protocol's last round trip on this network in ms; -1 when it did not answer.
     pub(crate) reach: Mutex<std::collections::HashMap<Protocol, i64>>,
     pub(crate) probing: std::sync::atomic::AtomicBool,
+    /// The core's own way to the exit country failed this session; Psiphon carries it instead.
+    pub(crate) native_exit_failed: std::sync::atomic::AtomicBool,
 }
 
 impl Engine {
@@ -158,6 +161,7 @@ impl Engine {
             benched: Mutex::new(Vec::new()),
             reach: Mutex::new(Default::default()),
             probing: Default::default(),
+            native_exit_failed: Default::default(),
             tuner: if cfg!(test) { tuner::Tuner::default() } else { tuner::Tuner::load() },
         })
     }
@@ -203,6 +207,16 @@ impl Engine {
     /// The person's own configs, for the V2Ray tab.
     pub fn mine(&self) -> &configs::mine::Mine {
         &self.mine
+    }
+
+    /// The public config picked from the list; None for automatic.
+    pub fn pinned_public(&self) -> Option<String> {
+        self.configs.pinned()
+    }
+
+    /// Picks a public config, or automatic with None.
+    pub fn pin_public(&self, id: Option<String>) {
+        self.configs.pin(id);
     }
 
     /// The public pool as the V2Ray tab lists it.
@@ -271,6 +285,7 @@ impl Engine {
         self.slow.lock().clear();
         *self.best_slow.lock() = None;
         self.benched.lock().clear();
+        self.native_exit_failed.store(false, std::sync::atomic::Ordering::SeqCst);
         *self.upgrade_to.lock() = None;
         self.upgrades.store(0, std::sync::atomic::Ordering::SeqCst);
         loop {

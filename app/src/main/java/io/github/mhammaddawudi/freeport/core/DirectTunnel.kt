@@ -37,8 +37,11 @@ class PsiphonDirect(context: Context, log: CoreLog = CoreLog) : DirectTunnel {
     override val isAvailable: Boolean get() = client.isAvailable
     override val health: PsiphonRelay.Health get() = client.health
 
+    /** The country to leave from, as a two-letter code; empty lets Psiphon choose. */
+    @Volatile var country: String = ""
+
     override suspend fun open(socksPort: Int, timeoutMs: Long): String? =
-        client.start(upstreamSocksPort = null, localPort = socksPort, country = "", timeoutMs = timeoutMs)
+        client.start(upstreamSocksPort = null, localPort = socksPort, country = country, timeoutMs = timeoutMs)
 
     override fun close() = client.stop()
 }

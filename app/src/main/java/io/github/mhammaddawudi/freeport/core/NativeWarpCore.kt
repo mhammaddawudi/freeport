@@ -278,6 +278,8 @@ class NativeWarpCore : WarpCore {
         }
     }
 
+    override fun setFixed(name: String, value: String) = setEnv(name, value)
+
     /** Sets one of the core's `WARP_*` switches for this process. */
     fun setEnv(name: String, value: String) {
         runCatching { nativeSetEnv(name, value) }

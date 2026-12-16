@@ -1,6 +1,8 @@
+diff --git a/warp/src/prober.rs b/warp/src/prober.rs
+index 82010c5..285d7ab 100644
 --- a/warp/src/prober.rs
 +++ b/warp/src/prober.rs
-@@ -476,6 +476,9 @@
+@@ -484,6 +484,9 @@ pub enum ScanMode {
      Thorough,
      Verified,
      Ironclad,
@@ -10,7 +12,7 @@
  }
  
  impl ScanMode {
-@@ -486,6 +489,7 @@
+@@ -494,6 +497,7 @@ impl ScanMode {
              "thorough" | "deep" | "pro" => ScanMode::Thorough,
              "verified" | "proven" | "stealth" | "quiet" => ScanMode::Verified,
              "ironclad" | "real" | "verify" | "guaranteed" => ScanMode::Ironclad,
@@ -18,7 +20,7 @@
              _ => ScanMode::Balanced,
          }
      }
-@@ -498,6 +502,7 @@
+@@ -506,6 +510,7 @@ impl ScanMode {
              ScanMode::Thorough => "thorough",
              ScanMode::Verified => "verified",
              ScanMode::Ironclad => "ironclad",
@@ -26,7 +28,7 @@
          }
      }
  
-@@ -566,6 +571,16 @@
+@@ -574,6 +579,16 @@ impl ScanMode {
                  full_subnet: false,
                  sample_per_cidr: 140,
              },
@@ -43,9 +45,11 @@
          }
      }
  }
+diff --git a/warp/src/wg_prober.rs b/warp/src/wg_prober.rs
+index 2287173..891c4d2 100644
 --- a/warp/src/wg_prober.rs
 +++ b/warp/src/wg_prober.rs
-@@ -26,6 +26,9 @@
+@@ -26,6 +26,9 @@ pub enum WgScanMode {
      Thorough,
      Verified,
      Ironclad,
@@ -55,7 +59,7 @@
  }
  
  impl WgScanMode {
-@@ -36,6 +39,7 @@
+@@ -36,6 +39,7 @@ impl WgScanMode {
              "thorough" | "deep" | "pro" => WgScanMode::Thorough,
              "verified" | "proven" | "stealth" | "quiet" => WgScanMode::Verified,
              "ironclad" | "real" | "verify" | "guaranteed" => WgScanMode::Ironclad,
@@ -63,7 +67,7 @@
              _ => WgScanMode::Balanced,
          }
      }
-@@ -48,6 +52,7 @@
+@@ -48,6 +52,7 @@ impl WgScanMode {
              WgScanMode::Thorough => "thorough",
              WgScanMode::Verified => "verified",
              WgScanMode::Ironclad => "ironclad",
@@ -71,12 +75,10 @@
          }
      }
  
-@@ -119,6 +124,17 @@
-                 early_exit_first: false,
-                 full_subnet: false,
+@@ -121,6 +126,17 @@ impl WgScanMode {
                  sample_per_cidr: 120,
-+                pool_port_waves: 3,
-+            },
+                 pool_port_waves: 3,
+             },
 +            WgScanMode::Smart => WgStrategy {
 +                concurrency: 16,
 +                per_probe_timeout: Duration::from_millis(5000),
@@ -86,6 +88,8 @@
 +                early_exit_first: false,
 +                full_subnet: false,
 +                sample_per_cidr: 160,
-                 pool_port_waves: 3,
-             },
++                pool_port_waves: 3,
++            },
          }
+     }
+ }

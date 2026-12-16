@@ -16,6 +16,8 @@ const PROTOCOLS = [
 ];
 // Psiphon, Tor and V2Ray leave on their own: region unlock has nothing to ride on.
 const DIRECT = ["psiphon", "tor", "mine", "v2ray"];
+// Direct protocols that leave where their servers are; Psiphon can be told where to leave.
+const NO_REGION = DIRECT.filter((protocol) => protocol !== "psiphon");
 const COUNTRIES = ["", "DE", "NL", "GB", "FR", "US", "CA", "AU", "SE", "FI", "CH", "AT", "SG", "JP"];
 const NOIZE = {
   wg: ["amnezia", "off", "light", "balanced", "aggressive"],
@@ -48,6 +50,7 @@ function guessLanguage() {
   if (tag.startsWith("ckb")) return "ckb";
   if (tag.startsWith("ku") || tag.startsWith("kmr")) return "kmr";
   if (tag.startsWith("zh")) return "zh";
+  if (tag.startsWith("ru")) return "ru";
   return "en";
 }
 function applyTheme(choice) {
@@ -107,7 +110,7 @@ function renderCountries() {
   const s = state.settings;
   if (!s) return;
   const chosen = s.exit_country || "";
-  const on = !!s.region_unlock && !DIRECT.includes(homeProtocol());
+  const on = !!s.region_unlock && !NO_REGION.includes(homeProtocol());
   $("region-flag").innerHTML = flagSvg(on ? chosen : "");
   $("region").classList.toggle("open", on);
   if (!on) toggleCountries(false);
@@ -121,7 +124,7 @@ function renderCountries() {
     option.append(countryRow(code, code === chosen ? `<i class="tick" aria-hidden="true"></i>` : ""));
     option.addEventListener("click", () => {
       toggleCountries(false);
-      saveSettings({ ...state.settings, exit_country: code, region_unlock: true }, false);
+      saveSettings({ ...state.settings, exit_country: code, region_unlock: true }, false).then(reconnectPsiphon);
     });
     return option;
   }));
@@ -147,10 +150,10 @@ function renderStatus() {
   $("stats").classList.toggle("open", connected);
   $("stat-ping").textContent = s.latency_ms != null ? String(s.latency_ms) : "—";
   $("ping-box").className = `stat ${pingTone(s.latency_ms)}`;
-  const claude = $("claude");
-  claude.hidden = s.claude_open == null;
-  claude.textContent = s.claude_open ? t("claude_open") : t("claude_refused");
-  claude.className = `pill ${s.claude_open ? "ok" : "bad"}`;
+  // As on Android: under the title, only where the session came out.
+  const exit = connected ? s.exit_country : null;
+  $("region-sub").hidden = !exit;
+  $("region-sub").textContent = exit ? countryName(exit) : "";
   state.connectedAt = connected && s.connected_secs != null ? Date.now() - s.connected_secs * 1000 : null;
   renderTimer();
   renderProtocols();
@@ -325,7 +328,7 @@ function renderSettings() {
   if (!NOIZE[transport].includes(s.noize)) document.querySelector('[data-setting="noize"]').value = NOIZE[transport][0];
   $("unlock").checked = s.region_unlock;
   $("noize-row").classList.toggle("muted", !!s.auto_tune);
-  const direct = DIRECT.includes(homeProtocol());
+  const direct = NO_REGION.includes(homeProtocol());
   $("unlock").disabled = direct;
   $("unlock").closest(".card, .row, label")?.classList.toggle("muted", direct);
   renderCountries();
@@ -345,6 +348,12 @@ function readSettings() {
 
 // Settings the session reads at connect: a change reconnects a live session.
 const SESSION_KEYS = ["noize", "ip_version", "fetch_ech", "fragment", "keepalive_secs", "pinned_peer", "auto_tune"];
+
+/** Psiphon picks its exit when it starts: a live Psiphon session starts again for a new region. */
+async function reconnectPsiphon() {
+  const s = homeStatus();
+  if (homeProtocol() === "psiphon" && s.phase !== "idle") await invoke("connect").catch((e) => toast(String(e)));
+}
 
 async function applySettings(next) {
   const before = state.settings;
@@ -441,7 +450,7 @@ function wire(prefs) {
   $("country-current").addEventListener("click", () => toggleCountries());
   document.addEventListener("click", (e) => { if (!$("country-picker").contains(e.target)) toggleCountries(false); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") toggleCountries(false); });
-  $("unlock").addEventListener("change", (e) => saveSettings({ ...state.settings, region_unlock: e.target.checked }, false));
+  $("unlock").addEventListener("change", (e) => saveSettings({ ...state.settings, region_unlock: e.target.checked }, false).then(reconnectPsiphon));
   $("save").addEventListener("click", () => applySettings(readSettings()));
   $("apply-network").addEventListener("click", () => applySettings(readSettings()));
   document.querySelector('[data-setting="tun"]').addEventListener("change", () => saveSettings(readSettings(), false));

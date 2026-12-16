@@ -12,7 +12,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 CORE_SRC="${CORE_SRC:-$ROOT/../warp-src}"
 CORE_REPO="${CORE_REPO:-https://github.com/CluvexStudio/Aether.git}"
 # The upstream commit Freeport's core patches are written against.
-CORE_COMMIT="${CORE_COMMIT:-d58f9d568083129ce2c767c85054021eb3ee6a38}"
+CORE_COMMIT="${CORE_COMMIT:-88393a60b4976f334446ce59f125fa7426fa4ec7}"
 
 if [ ! -d "$CORE_SRC/.git" ]; then
   git init -q "$CORE_SRC"

@@ -39,6 +39,11 @@ pub struct Settings {
     /// MASQUE packet size the tuner is trying; 0 keeps the core's own. Not saved.
     #[serde(skip)]
     pub masque_mtu: u16,
+    /// Whether the core may reach the exit country by itself (see
+    /// engine::native_exit). Not saved: a session turns it off once that
+    /// failed, and Psiphon carries the exit instead.
+    #[serde(skip, default = "yes")]
+    pub native_exit: bool,
     /// Send traffic through a TUN interface, for programs that ignore proxies.
     #[serde(default)]
     pub tun: bool,
@@ -92,6 +97,7 @@ impl Default for Settings {
             pinned_peer: String::new(),
             auto_tune: true,
             masque_mtu: 0,
+            native_exit: true,
             tun: false,
             tun_per_app: false,
             lan_share: false,

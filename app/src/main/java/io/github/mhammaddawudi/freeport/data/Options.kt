@@ -253,7 +253,8 @@ enum class AppLanguage(
     Persian("fa", R.string.language_persian, rightToLeft = true),
     Kurdish("ckb", R.string.language_kurdish, rightToLeft = true),
     Kurmanji("kmr", R.string.language_kurmanji, rightToLeft = false),
-    Chinese("zh", R.string.language_chinese, rightToLeft = false);
+    Chinese("zh", R.string.language_chinese, rightToLeft = false),
+    Russian("ru", R.string.language_russian, rightToLeft = false);
 
     companion object {
         fun fromTag(tag: String?): AppLanguage = entries.firstOrNull { it.tag == tag } ?: English

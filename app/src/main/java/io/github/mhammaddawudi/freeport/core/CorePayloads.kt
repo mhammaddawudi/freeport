@@ -108,6 +108,9 @@ internal object CorePayloads {
         if (settings.pinnedPeer.isNotBlank()) {
             put("WARP_PEER", settings.pinnedPeer.trim())
         }
+
+        // Always written, empty when off, for the same reason as above.
+        put("WARP_HANDSHAKE_VIA", NativeExit.handoff(settings).orEmpty())
     }
 
     /**
@@ -116,7 +119,13 @@ internal object CorePayloads {
      * tunnel itself. Order follows `cli.rs`.
      */
     fun coreArguments(settings: WarpSettings, configDir: String): List<String> = buildList {
-        addAll(settings.protocol.coreArguments)
+        val nat64 = NativeExit.nat64(settings)
+        if (nat64 != null) {
+            // Gool over MASQUE: the WireGuard hop goes out through a NAT64 in that country.
+            add("--gool"); add("--nat64"); add(nat64)
+        } else {
+            addAll(settings.protocol.coreArguments)
+        }
         add("--scan"); add(scanWire(settings))
         add("--noize"); add(settings.effectiveNoize.wire)
         add(

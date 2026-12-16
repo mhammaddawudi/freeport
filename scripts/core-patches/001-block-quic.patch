@@ -1,8 +1,8 @@
 diff --git a/warp/src/prober.rs b/warp/src/prober.rs
-index e92b5bb..1490ad5 100644
+index 8ed63bd..198b61f 100644
 --- a/warp/src/prober.rs
 +++ b/warp/src/prober.rs
-@@ -471,6 +471,7 @@ impl IpScan {
+@@ -479,6 +479,7 @@ impl IpScan {
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
  pub enum ScanMode {
      Turbo,
@@ -10,7 +10,7 @@ index e92b5bb..1490ad5 100644
      Balanced,
      Thorough,
      Verified,
-@@ -481,6 +482,7 @@ impl ScanMode {
+@@ -489,6 +490,7 @@ impl ScanMode {
      pub fn parse(s: &str) -> ScanMode {
          match s.trim().to_lowercase().as_str() {
              "turbo" | "fast" => ScanMode::Turbo,
@@ -18,7 +18,7 @@ index e92b5bb..1490ad5 100644
              "thorough" | "deep" | "pro" => ScanMode::Thorough,
              "verified" | "proven" | "stealth" | "quiet" => ScanMode::Verified,
              "ironclad" | "real" | "verify" | "guaranteed" => ScanMode::Ironclad,
-@@ -491,6 +493,7 @@ impl ScanMode {
+@@ -499,6 +501,7 @@ impl ScanMode {
      pub fn label(&self) -> &'static str {
          match self {
              ScanMode::Turbo => "turbo",
@@ -26,7 +26,7 @@ index e92b5bb..1490ad5 100644
              ScanMode::Balanced => "balanced",
              ScanMode::Thorough => "thorough",
              ScanMode::Verified => "verified",
-@@ -510,6 +513,19 @@ impl ScanMode {
+@@ -518,6 +521,19 @@ impl ScanMode {
                  full_subnet: false,
                  sample_per_cidr: 64,
              },
@@ -47,10 +47,10 @@ index e92b5bb..1490ad5 100644
                  concurrency: 16,
                  per_probe_timeout: Duration::from_millis(6000),
 diff --git a/warp/src/socks.rs b/warp/src/socks.rs
-index 46cbf5f..85dbd0e 100644
+index dab0667..ea2a72e 100644
 --- a/warp/src/socks.rs
 +++ b/warp/src/socks.rs
-@@ -71,6 +71,24 @@ fn host_of(target: &Target) -> Host<'_> {
+@@ -129,6 +129,24 @@ fn host_of(target: &Target) -> Host<'_> {
      }
  }
  
@@ -62,7 +62,7 @@ index 46cbf5f..85dbd0e 100644
 +fn quic_blocked() -> bool {
 +    static BLOCKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 +    *BLOCKED.get_or_init(|| {
-+        let on = std::env::var("WARP_BLOCK_QUIC")
++        let on = crate::settings::var("WARP_BLOCK_QUIC")
 +            .map(|v| matches!(v.trim(), "1" | "true" | "on" | "yes"))
 +            .unwrap_or(false);
 +        if on {
@@ -75,7 +75,7 @@ index 46cbf5f..85dbd0e 100644
  static GATEWAY_HEALTHY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
  
  fn gateway_proxy() -> Option<SocketAddr> {
-@@ -1559,6 +1577,10 @@ async fn handle_udp_associate(
+@@ -1727,6 +1745,10 @@ async fn handle_udp_associate(
                  if let Some((dst, payload)) = parse_udp_request(&cbuf[..n]) {
                      let dst_port = payload.0;
  
@@ -87,7 +87,7 @@ index 46cbf5f..85dbd0e 100644
                          Action::Block => {
                              log::debug!("[route] block udp {dst}:{dst_port}");
 diff --git a/warp/src/wg_prober.rs b/warp/src/wg_prober.rs
-index 0bc630b..ce1abff 100644
+index 9ac5228..ab1ff10 100644
 --- a/warp/src/wg_prober.rs
 +++ b/warp/src/wg_prober.rs
 @@ -21,6 +21,7 @@ pub struct WgProbeResult {

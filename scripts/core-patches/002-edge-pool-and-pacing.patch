@@ -1,5 +1,5 @@
 diff --git a/warp/Cargo.toml b/warp/Cargo.toml
-index d152843..5352768 100644
+index d17077b..b1b01b3 100644
 --- a/warp/Cargo.toml
 +++ b/warp/Cargo.toml
 @@ -36,7 +36,7 @@ env_logger = "0.11"
@@ -12,7 +12,7 @@ index d152843..5352768 100644
  x25519-dalek = "2.0.1"
  blake2 = "0.10"
 diff --git a/warp/src/api.rs b/warp/src/api.rs
-index b62f681..6ac2465 100644
+index 209d775..3b0bb73 100644
 --- a/warp/src/api.rs
 +++ b/warp/src/api.rs
 @@ -399,6 +399,22 @@ impl ScanRequest {
@@ -38,21 +38,26 @@ index b62f681..6ac2465 100644
      match request.transport {
          Transport::Masque => {
              let probe = prober::MasqueProbe {
-@@ -414,12 +430,19 @@ pub async fn scan(identity: &Identity, request: &ScanRequest, cancel: &Cancel) -
-                 local_ipv4: crate::parse_local_v4(&identity.ipv4),
+@@ -415,17 +431,22 @@ pub async fn scan(identity: &Identity, request: &ScanRequest, cancel: &Cancel) -
              };
              let mode = prober::ScanMode::parse(&request.mode);
--            let best = guard(cancel, prober::hunt_best_gateway(&probe, mode)).await?;
+             let avoid: HashSet<IpAddr> = request.excluded.iter().map(|peer| peer.ip()).collect();
+-            let best = guard(
++            let found = guard(
+                 cancel,
+-                prober::hunt_best_gateway_avoiding(&probe, mode, &avoid),
++                prober::hunt_gateways_ranked(&probe, mode, &avoid, &HashSet::new(), keep),
+             )
+             .await?;
+-            probe.guises[best.guise].adopt();
 -            Ok(Endpoint {
 -                ip: best.ip,
 -                port: best.port,
 -                rtt_ms: best.rtt.as_millis() as u64,
 -            })
-+            let found = guard(
-+                cancel,
-+                prober::hunt_gateways_ranked(&probe, mode, &HashSet::new(), &request.excluded, keep),
-+            )
-+            .await?;
++            if let Some(best) = found.first() {
++                probe.guises[best.guise].adopt();
++            }
 +            Ok(found
 +                .into_iter()
 +                .map(|pr| Endpoint {
@@ -64,7 +69,7 @@ index b62f681..6ac2465 100644
          }
          Transport::WireGuard => {
              let probe = wg_prober::WgProbe {
-@@ -433,12 +456,15 @@ pub async fn scan(identity: &Identity, request: &ScanRequest, cancel: &Cancel) -
+@@ -439,12 +460,15 @@ pub async fn scan(identity: &Identity, request: &ScanRequest, cancel: &Cancel) -
                  excluded: request.excluded.clone(),
              };
              let mode = wg_prober::WgScanMode::parse(&request.mode);
@@ -87,7 +92,7 @@ index b62f681..6ac2465 100644
      }
  }
 diff --git a/warp/src/ffi.rs b/warp/src/ffi.rs
-index 362c7f2..0420503 100644
+index be1bf68..05e4158 100644
 --- a/warp/src/ffi.rs
 +++ b/warp/src/ffi.rs
 @@ -384,6 +384,9 @@ pub extern "C" fn warp_identity_free(id: u64) -> *mut c_char {
@@ -119,10 +124,10 @@ index 362c7f2..0420503 100644
      })
  }
 diff --git a/warp/src/netstack.rs b/warp/src/netstack.rs
-index c4ce946..02ae25f 100644
+index 5ed9477..b4905cb 100644
 --- a/warp/src/netstack.rs
 +++ b/warp/src/netstack.rs
-@@ -67,6 +67,22 @@ fn tcp_connect_timeout() -> std::time::Duration {
+@@ -81,6 +81,22 @@ fn tcp_connect_timeout() -> std::time::Duration {
      std::time::Duration::from_secs(secs)
  }
  
@@ -134,7 +139,7 @@ index c4ce946..02ae25f 100644
 +fn tcp_congestion_control() -> tcp::CongestionControl {
 +    static CHOICE: std::sync::OnceLock<tcp::CongestionControl> = std::sync::OnceLock::new();
 +    *CHOICE.get_or_init(|| {
-+        match std::env::var("WARP_TCP_CC").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
++        match crate::settings::var("WARP_TCP_CC").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
 +            "reno" => tcp::CongestionControl::Reno,
 +            "cubic" => tcp::CongestionControl::Cubic,
 +            _ => tcp::CongestionControl::None,
@@ -145,7 +150,7 @@ index c4ce946..02ae25f 100644
  fn smol_duration(duration: std::time::Duration) -> smoltcp::time::Duration {
      smoltcp::time::Duration::from_millis(duration.as_millis().min(u64::MAX as u128) as u64)
  }
-@@ -664,6 +680,7 @@ fn handle_cmd(s: &mut NetStack, cmd: Cmd) {
+@@ -672,6 +688,7 @@ fn handle_cmd(s: &mut NetStack, cmd: Cmd) {
              let tx_buf = tcp::SocketBuffer::new(vec![0u8; tcp_tx_buf()]);
              let mut socket = tcp::Socket::new(rx_buf, tx_buf);
              socket.set_nagle_enabled(false);
@@ -154,10 +159,10 @@ index c4ce946..02ae25f 100644
              socket.set_keep_alive(Some(smol_duration(keepalive)));
              socket.set_timeout(Some(smol_duration(keepalive.saturating_mul(3))));
 diff --git a/warp/src/prober.rs b/warp/src/prober.rs
-index b70f773..45faa07 100644
+index 198b61f..82010c5 100644
 --- a/warp/src/prober.rs
 +++ b/warp/src/prober.rs
-@@ -615,6 +615,23 @@ pub async fn hunt_best_gateway_avoiding(
+@@ -681,6 +681,23 @@ pub async fn hunt_best_gateway_avoiding(
      mode: ScanMode,
      avoid: &HashSet<IpAddr>,
  ) -> Result<ProbeResult> {
@@ -181,71 +186,93 @@ index b70f773..45faa07 100644
      let mut st = mode.strategy();
      st.concurrency = crate::sysprofile::cap_concurrency(st.concurrency);
      let timeout = st.per_probe_timeout;
-@@ -628,10 +645,16 @@ pub async fn hunt_best_gateway_avoiding(
-             return Err(WarpError::NoCleanEndpoint);
-         }
+@@ -701,7 +718,13 @@ pub async fn hunt_best_gateway_avoiding(
+         st.target_successes = st.target_successes.min(MASQUE_H3_ENOUGH);
+         st.quiet_after_first = st.quiet_after_first.min(MASQUE_H3_LAST_LOOK);
      }
--    let candidates = leave_out(
-+    let candidates: Vec<(IpAddr, u16)> = leave_out(
-         build_candidates(&st, &probe.ports, effective_ip, zero_trust_mode()),
-         avoid,
--    );
-+    )
-+    .into_iter()
-+    .filter(|(ip, port)| !excluded.contains(&SocketAddr::new(*ip, *port)))
-+    .collect();
+-    let candidates = leave_out(candidates, avoid);
++    let candidates: Vec<(IpAddr, u16)> = leave_out(candidates, avoid)
++        .into_iter()
++        .filter(|(ip, port)| !excluded.contains(&SocketAddr::new(*ip, *port)))
++        .collect();
 +    if !excluded.is_empty() {
 +        log::info!("[*] leaving {} known gateway(s) out of this scan", excluded.len());
 +    }
      if !avoid.is_empty() {
          log::info!(
              "[*] leaving {} gateway(s) out of this scan for now",
-@@ -662,6 +685,7 @@ pub async fn hunt_best_gateway_avoiding(
+@@ -740,28 +763,31 @@ pub async fn hunt_best_gateway_avoiding(
+     ))
+     .buffer_unordered(st.concurrency);
  
+-    match select_best(stream, &st, &probe.guises).await {
++    let ranked = select_best(stream, &st, &probe.guises).await;
++    match ranked.first() {
+         Some(pr) => {
+             log::info!(
+                 "[+] best gateway {}:{} rtt={:?}{}",
+                 pr.ip,
+                 pr.port,
+                 pr.rtt,
+-                other_guise(&probe.guises, &pr)
++                other_guise(&probe.guises, pr)
+             );
+-            Ok(pr)
++            Ok(ranked_by_address(ranked, keep))
+         }
+         None => Err(WarpError::NoCleanEndpoint),
+     }
+ }
+ 
+-async fn select_best<S>(stream: S, st: &Strategy, guises: &[Guise]) -> Option<ProbeResult>
++/// Every gateway that answered, the best (as `better` judges) first.
++async fn select_best<S>(stream: S, st: &Strategy, guises: &[Guise]) -> Vec<ProbeResult>
+ where
+     S: futures::Stream<Item = Option<ProbeResult>>,
+ {
+     tokio::pin!(stream);
      let deadline = Instant::now() + st.overall_deadline;
      let mut best: Option<ProbeResult> = None;
 +    let mut answered: Vec<ProbeResult> = Vec::new();
      let mut found = 0usize;
      let mut quiet_until: Option<Instant> = None;
  
-@@ -692,8 +716,9 @@ pub async fn hunt_best_gateway_avoiding(
+@@ -784,8 +810,9 @@ where
                      Some(Some(pr)) => {
-                         log::info!("[+] candidate ok {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt);
-                         if st.early_exit_first {
--                            return Ok(pr);
-+                            return Ok(vec![pr]);
+                         log::info!("[+] candidate ok {}:{} rtt={:?}{}", pr.ip, pr.port, pr.rtt, other_guise(guises, &pr));
+                         if st.early_exit_first && pr.guise == 0 {
+-                            return Some(pr);
++                            return vec![pr];
                          }
 +                        answered.push(pr.clone());
                          best = Some(match best {
-                             Some(cur) if cur.rtt <= pr.rtt => cur,
+                             Some(cur) if !better(&pr, &cur) => cur,
                              _ => pr,
-@@ -729,12 +754,23 @@ pub async fn hunt_best_gateway_avoiding(
-     match best {
-         Some(pr) => {
-             log::info!("[+] best gateway {}:{} rtt={:?}", pr.ip, pr.port, pr.rtt);
--            Ok(pr)
-+            Ok(ranked_by_address(answered, keep))
+@@ -815,7 +842,21 @@ where
+             }
          }
-         None => Err(WarpError::NoCleanEndpoint),
      }
- }
- 
-+/// Quickest first, one per address, at most `keep`.
-+fn ranked_by_address(mut answered: Vec<ProbeResult>, keep: usize) -> Vec<ProbeResult> {
-+    answered.sort_by_key(|pr| pr.rtt);
+-    best
++    let Some(best) = best else { return Vec::new() };
++    answered.sort_by(|a, b| a.rtt.cmp(&b.rtt));
++    answered.retain(|pr| !(pr.ip == best.ip && pr.port == best.port && pr.guise == best.guise));
++    answered.insert(0, best);
++    answered
++}
++
++/// The best first, then the rest quickest first, one per address, at most `keep`.
++fn ranked_by_address(answered: Vec<ProbeResult>, keep: usize) -> Vec<ProbeResult> {
 +    let mut seen = HashSet::new();
 +    answered
 +        .into_iter()
 +        .filter(|pr| seen.insert(pr.ip))
 +        .take(keep.max(1))
 +        .collect()
-+}
-+
- /// `candidates` without the addresses in `avoid`, whatever their port.
- fn leave_out(candidates: Vec<(IpAddr, u16)>, avoid: &HashSet<IpAddr>) -> Vec<(IpAddr, u16)> {
-     candidates
+ }
+ 
+ fn log_scan_end(found: bool, quiet: bool) {
 diff --git a/warp/src/wg_prober.rs b/warp/src/wg_prober.rs
-index 69f6d19..74366c1 100644
+index ab1ff10..2287173 100644
 --- a/warp/src/wg_prober.rs
 +++ b/warp/src/wg_prober.rs
 @@ -163,8 +163,29 @@ pub async fn hunt_wg_endpoints(

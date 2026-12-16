@@ -66,6 +66,31 @@ impl Core {
         set("WARP_WG_KEEPALIVE", &settings.keepalive_secs.to_string());
         // Always set: the variable outlives the session, and an empty one keeps the core's default.
         set("WARP_MASQUE_MTU", &if settings.masque_mtu > 0 { settings.masque_mtu.to_string() } else { String::new() });
+        set("WARP_HANDSHAKE_VIA", &self.handoff(settings));
+    }
+
+    /// The country a MASQUE handshake is made from (see `native_exit`), with
+    /// the core pointed at the bundled Psiphon client it starts for it; empty
+    /// when the handshake goes direct, or when that client cannot be written out.
+    fn handoff(&self, settings: &Settings) -> String {
+        let Some(country) = super::native_exit::handoff(settings) else { return String::new() };
+        let client = match super::relay::install() {
+            Ok(client) => client,
+            Err(e) => {
+                log::warn!(target: "freeport", "[-] no psiphon client for the handshake abroad: {e:#}");
+                return String::new();
+            }
+        };
+        set("WARP_PSIPHON_BIN", &client.to_string_lossy());
+        // The bundled client predates the CDN-fronted protocols the core
+        // offers by default, and refuses the whole list. Fronting is not
+        // needed here: Psiphon is dialled through a tunnel to Cloudflare.
+        set("WARP_PSIPHON_MODE", "direct");
+        // Psiphon keeps its state next to the identity the handshake belongs to.
+        if let Ok(dir) = settings::sub_dir("identity") {
+            set("WARP_CONFIG", &dir.join("warp.toml").to_string_lossy());
+        }
+        country.to_string()
     }
 
     pub async fn identity(&self, protocol: Protocol) -> Result<Arc<Identity>> {
@@ -167,8 +192,12 @@ impl Core {
     /// Warp in warp, run by the core's own CLI path end to end.
     pub fn start_managed(&self, settings: &Settings, socks_port: u16) -> Result<CoreJob> {
         let config = settings::sub_dir("identity")?.join("warp.toml");
-        let mut args: Vec<String> = vec![
-            "--gool-classic".into(),
+        // Over MASQUE, the WireGuard hop goes out through a NAT64 in the exit country.
+        let mut args: Vec<String> = match super::native_exit::nat64(settings) {
+            Some(country) => vec!["--gool".into(), "--nat64".into(), country.into()],
+            None => vec!["--gool-classic".into()],
+        };
+        args.extend([
             "--scan".into(),
             settings.scan_mode.wire_for(Protocol::Gool).into(),
             "--noize".into(),
@@ -182,7 +211,7 @@ impl Core {
             "--config".into(),
             config.to_string_lossy().into_owned(),
             "--no-quick-reconnect".into(),
-        ];
+        ]);
         if let Some(peer) = pinned(settings) {
             args.extend(["--wiw-outer".into(), peer.to_string()]);
         }

@@ -459,7 +459,7 @@ fn is_our_psiphon(pid: i32, _config: &std::path::Path) -> bool {
 }
 
 /// Writes the built-in client out once per build, executable.
-fn install() -> Result<PathBuf> {
+pub(super) fn install() -> Result<PathBuf> {
     let path = settings::sub_dir("bin")?.join(CLIENT_NAME);
     let current = fs::metadata(&path).map(|meta| meta.len() as usize == CLIENT.len()).unwrap_or(false);
     if !current {

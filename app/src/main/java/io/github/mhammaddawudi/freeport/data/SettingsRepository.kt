@@ -56,6 +56,12 @@ data class WarpSettings(
     val regionUnlock: Boolean = false,
     /** Two-letter country for that exit, or empty for whichever is quickest. */
     val exitCountry: String = "",
+    /**
+     * Whether the core may reach [exitCountry] by itself (see NativeExit).
+     * Never saved: the engine turns it off for the rest of a session once
+     * that failed, and falls back to the Psiphon relay.
+     */
+    val nativeExit: Boolean = true,
 ) {
     /** The obfuscation profile, corrected if the protocol changed under it. */
     val effectiveNoize: NoizeProfile

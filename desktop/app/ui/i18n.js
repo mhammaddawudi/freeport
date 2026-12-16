@@ -7,6 +7,7 @@ const LANGUAGES = {
   kmr: { label: "Kurdî", dir: "ltr" },
   fa: { label: "فارسی", dir: "rtl" },
   zh: { label: "简体中文", dir: "ltr" },
+  ru: { label: "Русский", dir: "ltr" },
 };
 
 const STRINGS = {
@@ -124,6 +125,29 @@ const STRINGS = {
     about: "关于", channel: "Telegram 频道", source: "GitHub",
     port_busy: "本地代理端口已被占用，可能是另一个 Freeport 正在运行。请关闭它，或在设置中更改端口后重启。",
     advanced: "高级", network: "网络", appearance: "外观",
+  },
+  ru: {
+    state_idle: "Не подключено", state_preparing: "Подготовка", state_scanning: "Поиск маршрута",
+    state_connecting: "Открытие туннеля", state_unlocking: "Перенос выхода за границу", state_connected: "Подключено",
+    state_reconnecting: "Переподключение", state_disconnecting: "Отключение",
+    connect: "Подключить", disconnect: "Отключить", cancel: "Отмена",
+    tab_home: "Подключение", tab_settings: "Настройки", tab_logs: "Журнал",
+    down: "Загрузка", up: "Отдача", ping: "Пинг", exit: "Выход",
+    region_unlock: "Смена региона", region_unlock_desc: "Выход за границей через Psiphon — для Claude, ChatGPT и других сервисов, которые отказывают Ирану.",
+    region_any: "Быстрейший", claude_open: "Claude доступен", claude_refused: "Claude отказывает",
+    protocols: "Протокол", auto: "Автоматически", auto_desc: "Самый быстрый сервер любого протокола, сначала WireGuard",
+    h2_desc: "HTTP/2 поверх TCP 443, самый надёжный", h3_desc: "HTTP/3 поверх QUIC", wg_desc: "Самый быстрый после разогрева, с обфускацией AmneziaWG",
+    lan_share: "Раздать по Wi-Fi", lan_share_desc: "Устройства в той же сети Wi-Fi могут использовать Freeport как прокси. Им может воспользоваться любой в этой сети.", lan_no_wifi: "Нет сети", gool_desc: "Два прыжка WireGuard, максимум маскировки", tun: "Режим TUN", tun_desc: "Все программы идут через Freeport, даже те, что игнорируют прокси. Запрашивает пароль администратора.", auto_tune: "Оптимизировать автоматически", auto_tune_desc: "Измеряет каждое подключение и выбирает обфускацию, которая пропускает больше всего", per_app: "По приложениям", per_app_desc: "Выберите приложения, затем решите: только они используют Freeport или только они исключены. Прокси открывает их с настройкой на Freeport; TUN перехватывает их на сетевом интерфейсе.", open_on_connect: "Открывать при подключении", add_app: "Добавить приложение…", open: "Открыть", app_opened: "{app} открыто через Freeport", v2ray_desc: "Публичные конфиги, проверены здесь, используется быстрейший", psiphon_desc: "Вне Cloudflare, без лимита трафика", tor_desc: "Snowflake, последний вариант, медленно", live: "В сети",
+    system_proxy: "Системный прокси", system_proxy_desc: "Направлять браузеры и приложения на Freeport во время подключения",
+    proxies: "Локальные прокси", proxies_desc: "Для приложений, которые вы настраиваете сами",
+    scan: "Режим сканирования", noize: "Обфускация", ip: "Версия IP", ech: "Получать ECH", ech_desc: "По возможности скрывать имя сервера в TLS",
+    fragment: "Фрагментировать ClientHello", keepalive: "Keepalive (с)", pinned: "Фиксированный сервер (ip:порт)", pinned_hint: "пусто = сканировать",
+    language: "Язык приложения", theme: "Тема", theme_dark: "Тёмная", theme_light: "Светлая", theme_system: "Как в системе",
+    apply: "Применить", applied: "Применено", per_app_target: "Применяется к", target_proxy: "Прокси", target_tun: "TUN", target_both: "Оба", per_app_mode: "Эти приложения", mode_only: "Только эти", mode_except: "Все, кроме этих",
+    save: "Сохранить", saved: "Сохранено и применено.", copy: "Копировать", copied: "Скопировано", clear_view: "Следить",
+    about: "О приложении", channel: "Канал в Telegram", source: "GitHub",
+    port_busy: "Порты локального прокси заняты, вероятно другим Freeport. Закройте его или смените порты в Настройках и перезапустите.",
+    advanced: "Дополнительно", network: "Сеть", appearance: "Внешний вид",
   },
 };
 

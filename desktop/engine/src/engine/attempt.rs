@@ -12,7 +12,7 @@ use tokio::time::timeout;
 use super::board::{self, SharedEdge, SLOW_KBPS};
 use super::core::CoreJob;
 use super::health::Watch;
-use super::{tuner, upgrade, Engine, Outcome, Phase, Status};
+use super::{native_exit, tuner, upgrade, Engine, Outcome, Phase, Status};
 use crate::model::{self, Protocol};
 use crate::net::{exit, ports};
 use crate::settings::Settings;
@@ -27,6 +27,8 @@ const TUNNEL_STARTUP: Duration = Duration::from_secs(75);
 /// A good edge on a slow line still takes a few seconds of TCP and TLS.
 const REMEMBERED_STARTUP: Duration = Duration::from_secs(15);
 const MANAGED_STARTUP: Duration = Duration::from_secs(90);
+/// A MASQUE handshake made through Psiphon abroad: Psiphon starts first.
+const HANDOFF_STARTUP: Duration = Duration::from_secs(150);
 /// Psiphon's first start downloads its server list; later ones take ~20s.
 const RELAY_STARTUP: Duration = Duration::from_secs(75);
 /// The first V2Ray connection fetches and tests the public configs.
@@ -351,6 +353,10 @@ impl Engine {
 
     /// `settings` with the obfuscation that has carried fastest here, when tuning is on.
     pub(super) fn tuned(&self, settings: &Settings) -> Settings {
+        let settings = &Settings {
+            native_exit: settings.native_exit && !self.native_exit_failed.load(Ordering::SeqCst),
+            ..settings.clone()
+        };
         if !settings.auto_tune || settings.protocol == Protocol::Auto || settings.protocol.is_direct() {
             return settings.clone();
         }
@@ -484,9 +490,25 @@ impl Engine {
         });
         log::info!(target: "freeport", "[*] opening {} tunnel to {}", settings.protocol.name(), endpoint.socket());
         let job = self.core.start_tunnel(identity, endpoint, settings, port).await;
+        // A handshake made through Psiphon abroad waits for Psiphon first.
+        let startup = if native_exit::handoff(settings).is_some() { startup.max(HANDOFF_STARTUP) } else { startup };
         let outcome = self.serve(job, Some(endpoint), settings, port, startup).await;
         ports::await_released(port, PORT_RELEASE).await;
+        self.note_native_exit(settings, &outcome);
         outcome
+    }
+
+    /// After the core failed to reach the exit country by itself, the rest of the session uses Psiphon.
+    fn note_native_exit(&self, settings: &Settings, outcome: &Outcome) {
+        if outcome.connected || !native_exit::covers(settings) || self.native_exit_failed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        log::warn!(
+            target: "freeport",
+            "[-] {} could not exit in {} by itself; Psiphon carries the exit from here",
+            settings.protocol.name(),
+            settings.exit_country
+        );
     }
 
     async fn run_managed(self: &Arc<Self>, settings: &Settings) -> Outcome {
@@ -501,6 +523,7 @@ impl Engine {
         };
         let outcome = self.serve(job, None, settings, port, MANAGED_STARTUP).await;
         ports::await_released(port, PORT_RELEASE).await;
+        self.note_native_exit(settings, &outcome);
         outcome
     }
 
@@ -826,6 +849,10 @@ impl Engine {
     /// the port it serves on, or why it did not come up.
     async fn start_relay(&self, settings: &Settings, inner: u16) -> Result<Option<u16>, String> {
         if !settings.region_unlock {
+            return Ok(None);
+        }
+        if native_exit::covers(settings) {
+            log::info!(target: "freeport", "[*] the tunnel itself exits in {}; no relay behind it", settings.exit_country);
             return Ok(None);
         }
         self.set_phase(Phase::Unlocking, None);

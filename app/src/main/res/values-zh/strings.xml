@@ -55,6 +55,7 @@
     <string name="language_english">English</string>
     <string name="language_persian">فارسی</string>
     <string name="language_chinese">简体中文</string>
+    <string name="language_russian">Русский</string>
 
     <string name="section_advanced">高级</string>
     <string name="advanced_title">更多设置</string>
@@ -247,7 +248,7 @@
     <string name="configs_sub_left">剩余 %s</string>
     <string name="configs_sub_unlimited">不限量</string>
     <string name="configs_sub_days_left">剩余 %d 天</string>
-    <string name="configs_public_how">按下方按钮连接。Freeport 会选择在你的网络上测试过的最快配置。</string>
+    <string name="configs_public_how">按下方按钮连接。保持“自动”以使用测试过的最快配置，或点按某个配置来使用它。</string>
     <string name="configs_status_connected">已连接</string>
     <string name="configs_status_connecting">正在连接…</string>
     <string name="configs_status_failed">无法连接</string>
@@ -256,6 +257,7 @@
     <string name="configs_manual_group">手动添加</string>
     <string name="configs_menu_ping">测试延迟</string>
     <string name="configs_menu_speed">测试速度</string>
+    <string name="configs_public_auto_hint">自动选择在你的网络上可用的最快配置。</string>
     <string name="configs_pool_note">Freeport 自己的配置，已在你的网络上测试。可以在此使用，但不能复制。</string>
     <string name="configs_pool_empty">此网络上还没有测试过的配置。首次测试后会出现在这里。</string>
     <string name="configs_qr_too_long">内容太长，无法生成二维码；请改为复制链接。</string>

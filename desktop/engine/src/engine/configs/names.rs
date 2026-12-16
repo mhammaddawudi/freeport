@@ -16,6 +16,14 @@ pub struct Listed {
     pub country: String,
     pub delay_ms: u64,
     pub kbps: u64,
+    /// Names the config for a pick without giving its link away.
+    pub id: String,
+}
+
+/// A stable short id for a config: FNV-1a of its key, in hex.
+pub fn id_of(link: &ShareLink) -> String {
+    let hash = link.key().bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+    format!("{hash:016x}")
 }
 
 pub fn public_name(index: usize) -> String {

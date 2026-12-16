@@ -124,8 +124,15 @@ impl Pool {
                 country: super::names::country_of(&super::names::label_of(&link)),
                 delay_ms: delay,
                 kbps: delays.get(&link.key()).map_or(0, |(_, kbps)| *kbps),
+                id: super::names::id_of(&link),
             })
             .collect()
+    }
+
+    /// The pooled config a pick names, however it fared lately; None once it has left the pool.
+    pub fn find(&self, id: &str) -> Option<ShareLink> {
+        let saved = self.saved.lock();
+        saved.entries.iter().filter_map(|e| link::parse(&e.link)).find(|l| super::names::id_of(l) == id)
     }
 
     /// The quickest pooled config's round trip.

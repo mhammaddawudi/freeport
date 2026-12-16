@@ -9,7 +9,7 @@ const V2ray = (() => {
   const MANUAL = "manual";
   const QR_MAX = 1800;
   const SCAN_EDGE = 1400;
-  const view = { page: "mine", mine: null, pool: [], open: null, timer: null };
+  const view = { page: "mine", mine: null, pool: [], pinned: null, open: null, timer: null };
   const el = (id) => document.getElementById(id);
 
   function isV2ray(protocol) {
@@ -393,14 +393,33 @@ const V2ray = (() => {
       return box.replaceChildren(note, empty);
     }
     const list = node("div", "card group");
+    // Automatic first: the pool picks; or one config, picked by hand.
+    const auto = node("button", `config-row pool auto${view.pinned ? "" : " chosen"}`);
+    const autoText = node("span", "grow");
+    autoText.append(node("div", "config-name", t("auto")), node("div", "hint", t("configs_public_auto_hint")));
+    auto.append(node("i", "pick"), autoText);
+    auto.addEventListener("click", () => pick(null));
+    list.append(auto);
+    const live = owns() && state.status.phase === "connected" ? state.status.config : null;
     view.pool.forEach((listed) => {
-      const row = node("div", "config-row pool");
+      const chosen = view.pinned != null && listed.id === view.pinned;
+      const row = node("button", `config-row pool${chosen ? " chosen" : ""}${listed.name === live ? " lit" : ""}`);
       const speed = listed.kbps > 0 ? ` · ${rate(listed.kbps)}` : "";
-      row.append(flagOf(listed.country), node("span", "grow config-name", listed.name),
+      row.append(node("i", "pick"), flagOf(listed.country), node("span", "grow config-name", listed.name),
         node("span", `ping ${listed.delay_ms <= 600 ? "good" : "slow"}`, listed.delay_ms > 0 ? `${ltr(`${listed.delay_ms} ms`)}${speed}` : ""));
+      row.addEventListener("click", () => pick(listed.id));
       list.append(row);
     });
     box.replaceChildren(note, list);
+  }
+
+  async function pick(id) {
+    if ((view.pinned || null) === (id || null)) return;
+    view.pinned = id;
+    renderPool();
+    await invoke("public_pin", { id }).catch((e) => toast(String(e)));
+    // A live public session moves to the pick at once.
+    if (owns() && state.status.protocol === POOL) await invoke("connect").catch((e) => toast(String(e)));
   }
 
   // ---- The connect bar ----
@@ -447,6 +466,7 @@ const V2ray = (() => {
     const [mine, pool] = await Promise.all([invoke("mine_view").catch(() => null), view.page === "public" ? invoke("public_configs").catch(() => []) : Promise.resolve(view.pool)]);
     if (mine) view.mine = mine;
     view.pool = pool || [];
+    if (view.page === "public") view.pinned = await invoke("public_pinned").catch(() => view.pinned);
     if (el("v2-menu").hidden) render();
   }
 

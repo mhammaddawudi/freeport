@@ -54,8 +54,12 @@ class ConfigPool(
         return entries
             .filter { now - it.at < TTL_MS && now - (failures["$network|${it.link.key}"] ?: 0) > FAILED_FOR_MS }
             .sortedWith(compareByDescending<Entry> { it.kbps }.thenBy { it.delayMs })
-            .mapIndexed { index, entry -> PublicNames.Listed(PublicNames.of(index, entry.link), entry.delayMs, entry.kbps) }
+            .mapIndexed { index, entry -> PublicNames.Listed(PublicNames.of(index, entry.link), entry.delayMs, entry.kbps, PublicNames.idOf(entry.link)) }
     }
+
+    /** The pooled config a pick names, however it fared lately; null once it has left the pool. */
+    @Synchronized
+    fun find(id: String): ShareLink? = entries.firstOrNull { PublicNames.idOf(it.link) == id }?.link
 
     /** The quickest pooled config's round trip on [network]; null when none is pooled. */
     @Synchronized

@@ -1,4 +1,6 @@
-# The daily census of public V2Ray configs: every config in the collections
+for file in alive canada fastest; do
+            curl -fsS -m 20 "https://purge.jsdelivr.net/gh/${{ github.repository }}@configs/$file.txt" > /dev/null || true
+          done# The daily census of public V2Ray configs: every config in the collections
 # the app reads is tested through Xray, and those that answer are published,
 # quickest first, as alive.txt on the `configs` branch. The app fetches that
 # short list before the collections themselves.
@@ -48,8 +50,12 @@ jobs:
           rm -rf publish && mkdir publish && cd publish
           git init -q -b configs
           cp "$RUNNER_TEMP/alive.txt" "$RUNNER_TEMP/known.txt" .
-          git add alive.txt known.txt
+          # Two short lists to paste into a V2Ray client: Canadian, and the quickest from Iran.
+          for list in canada fastest; do [ -s "$RUNNER_TEMP/$list.txt" ] && cp "$RUNNER_TEMP/$list.txt" . || true; done
+          git add alive.txt known.txt $(ls canada.txt fastest.txt 2>/dev/null)
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -qm "configs: $(wc -l < alive.txt) working, $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" configs
-          curl -fsS -m 20 "https://purge.jsdelivr.net/gh/${{ github.repository }}@configs/alive.txt" > /dev/null || true
+          for file in alive canada fastest; do
+            curl -fsS -m 20 "https://purge.jsdelivr.net/gh/${{ github.repository }}@configs/$file.txt" > /dev/null || true
+          done

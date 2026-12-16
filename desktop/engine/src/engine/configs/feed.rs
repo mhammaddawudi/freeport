@@ -24,6 +24,13 @@ const SOURCES: [(&str, &str, &str); 7] = [
     ("roosterkid/openproxylist", "main", "V2RAY_RAW.txt"),
     ("Kwinshadow/TelegramV2rayCollector", "main", "sublinks/mix.txt"),
 ];
+/// CoreForge: configs tested from inside Iran whose exit really is the US or
+/// Canada, quickest first, refreshed every six hours. The same list twice:
+/// plain, and in base64 when the plain file is out of reach.
+const IRAN_TESTED: [(&str, &str, &str); 2] = [
+    ("paranoideveloper/CoreForge-Collector6", "main", "subscription_raw.txt"),
+    ("paranoideveloper/CoreForge-Collector6", "main", "subscription_base64.txt"),
+];
 const MIN_CENSUS: usize = 50;
 const MIN_BODY: usize = 200;
 const MAX_AGE: Duration = Duration::from_secs(3 * 3600);
@@ -98,6 +105,32 @@ pub async fn refresh_through(port: u16) {
 /// else the collections themselves, shuffled so users do not all knock on
 /// the same few.
 async fn fetch_via(route: Option<u16>) -> Option<String> {
+    // Tested from inside Iran, quickest first: woven into whatever else is found.
+    let mut iran = None;
+    for source in IRAN_TESTED {
+        iran = fetch(source, route).await;
+        if iran.is_some() {
+            break;
+        }
+    }
+    let pools = fetch_pools(route).await;
+    match (iran, pools) {
+        (Some(iran), Some(pools)) => Some(interleave(iran.lines(), pools.lines()).join("\n")),
+        (iran, pools) => iran.or(pools),
+    }
+}
+
+/// One from each list in turn, so a sieve that stops early has tried both.
+fn interleave<'a>(first: impl Iterator<Item = &'a str>, second: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let (first, second): (Vec<_>, Vec<_>) = (first.collect(), second.collect());
+    (0..first.len().max(second.len()))
+        .flat_map(|i| [first.get(i), second.get(i)])
+        .flatten()
+        .copied()
+        .collect()
+}
+
+async fn fetch_pools(route: Option<u16>) -> Option<String> {
     if let Some(body) = get(&format!("{BOARD}/v1/configs"), route).await {
         let shared = only_links(&body);
         if shared.lines().count() >= MIN_CENSUS {
@@ -168,5 +201,15 @@ fn shuffle<T>(items: &mut [T]) {
         seed ^= seed >> 7;
         seed ^= seed << 17;
         items.swap(i, (seed % (i as u64 + 1)) as usize);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::interleave;
+
+    #[test]
+    fn interleave_takes_turns_and_keeps_the_rest() {
+        assert_eq!(interleave(["a", "b", "c"].into_iter(), ["1"].into_iter()), vec!["a", "1", "b", "c"]);
     }
 }

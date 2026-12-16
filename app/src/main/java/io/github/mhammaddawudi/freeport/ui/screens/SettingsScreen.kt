@@ -51,6 +51,7 @@ import io.github.mhammaddawudi.freeport.data.AppLanguage
 import io.github.mhammaddawudi.freeport.data.ThemeMode
 import io.github.mhammaddawudi.freeport.data.Protocol
 import io.github.mhammaddawudi.freeport.data.TunnelMode
+import io.github.mhammaddawudi.freeport.ui.components.DropdownPicker
 import io.github.mhammaddawudi.freeport.ui.components.FieldRow
 import io.github.mhammaddawudi.freeport.ui.components.GlassCard
 import io.github.mhammaddawudi.freeport.ui.components.Glyph
@@ -275,14 +276,14 @@ fun SettingsScreen(
             )
             Spacer(Modifier.height(14.dp))
             PickerCaption(stringResource(R.string.label_language))
-            SegmentedPicker(
+            DropdownPicker(
                 options = AppLanguage.entries,
                 selected = settings.language,
                 label = { stringResource(it.labelRes) },
                 onSelect = onSelectLanguage,
                 accent = WarpColors.Control,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(12.dp))
         }
 
         // ---- everything else -------------------------------------------------

@@ -1,8 +1,9 @@
-diff -ruN a/warp/src/api.rs b/warp/src/api.rs
---- a/warp/src/api.rs	2026-11-09 15:22:09
-+++ b/warp/src/api.rs	2026-11-09 15:21:13
-@@ -476,6 +476,15 @@
-         .map_err(|_| WarpError::Other(format!("identity has an unusable ipv4 {}", identity.ipv4)))
+diff --git a/warp/src/api.rs b/warp/src/api.rs
+index 3b0bb73..e2369a4 100644
+--- a/warp/src/api.rs
++++ b/warp/src/api.rs
+@@ -473,6 +473,15 @@ pub async fn scan_ranked(
+     }
  }
  
 +/// Where the app hands its TUN descriptor to a WireGuard tunnel once the
@@ -17,7 +18,7 @@ diff -ruN a/warp/src/api.rs b/warp/src/api.rs
  #[derive(Debug, Clone)]
  pub struct TunnelSpec {
      pub transport: Transport,
-@@ -487,6 +496,8 @@
+@@ -485,6 +494,8 @@ pub struct TunnelSpec {
      pub warpnoize: warpnoize::WarpNoizeConfig,
      pub keepalive: u16,
      pub verify_timeout: Duration,
@@ -26,7 +27,7 @@ diff -ruN a/warp/src/api.rs b/warp/src/api.rs
  }
  
  impl TunnelSpec {
-@@ -499,6 +510,7 @@
+@@ -498,6 +509,7 @@ impl TunnelSpec {
              warpnoize: warpnoize::from_profile("balanced"),
              keepalive: 5,
              verify_timeout: Duration::from_secs(10),
@@ -34,18 +35,19 @@ diff -ruN a/warp/src/api.rs b/warp/src/api.rs
          }
      }
  
-@@ -600,6 +612,7 @@
-                         peer,
+@@ -617,6 +629,7 @@ pub async fn connect(
                          spec.warpnoize.clone(),
+                         spec.keepalive,
                          &listeners,
 +                        spec.tun.clone(),
                      )
                      .await
                  }
-diff -ruN a/warp/src/ffi.rs b/warp/src/ffi.rs
---- a/warp/src/ffi.rs	2026-11-09 15:22:09
-+++ b/warp/src/ffi.rs	2026-11-09 15:21:13
-@@ -49,6 +49,12 @@
+diff --git a/warp/src/ffi.rs b/warp/src/ffi.rs
+index 05e4158..366b750 100644
+--- a/warp/src/ffi.rs
++++ b/warp/src/ffi.rs
+@@ -49,6 +49,12 @@ fn jobs() -> &'static Mutex<HashMap<u64, Job>> {
      JOBS.get_or_init(|| Mutex::new(HashMap::new()))
  }
  
@@ -58,7 +60,7 @@ diff -ruN a/warp/src/ffi.rs b/warp/src/ffi.rs
  fn identities() -> &'static Mutex<HashMap<u64, Arc<Identity>>> {
      static IDENTITIES: OnceLock<Mutex<HashMap<u64, Arc<Identity>>>> = OnceLock::new();
      IDENTITIES.get_or_init(|| Mutex::new(HashMap::new()))
-@@ -244,6 +250,10 @@
+@@ -244,6 +250,10 @@ struct ScanPayload {
  
  #[derive(serde::Deserialize)]
  struct TunnelPayload {
@@ -69,7 +71,7 @@ diff -ruN a/warp/src/ffi.rs b/warp/src/ffi.rs
      peer: String,
      #[serde(default)]
      transport: Option<String>,
-@@ -317,6 +327,7 @@
+@@ -317,6 +327,7 @@ pub extern "C" fn warp_job_cancel(id: u64) -> *mut c_char {
  #[no_mangle]
  pub extern "C" fn warp_job_free(id: u64) -> *mut c_char {
      respond(|| {
@@ -77,7 +79,7 @@ diff -ruN a/warp/src/ffi.rs b/warp/src/ffi.rs
          let removed = jobs().lock().remove(&id);
          match removed {
              Some(job) => {
-@@ -480,10 +491,15 @@
+@@ -480,10 +491,15 @@ pub unsafe extern "C" fn warp_tunnel_start(identity: u64, payload: *const c_char
          let payload: TunnelPayload = unsafe { read_json(payload) }?;
          let identity = identity_of(identity)?;
          let peer = socket_of(&payload.peer, "the peer address")?;
@@ -95,7 +97,7 @@ diff -ruN a/warp/src/ffi.rs b/warp/src/ffi.rs
              let mut spec = spec;
              spec.ech = job_ech(want_ech, spec.transport).await?;
  
-@@ -492,7 +508,25 @@
+@@ -492,7 +508,25 @@ pub unsafe extern "C" fn warp_tunnel_start(identity: u64, payload: *const c_char
                  Err(crate::error::WarpError::Cancelled) => Ok(json!({"state": "stopped"})),
                  Err(e) => Err(describe(e)),
              }
@@ -122,36 +124,40 @@ diff -ruN a/warp/src/ffi.rs b/warp/src/ffi.rs
      })
  }
  
-diff -ruN a/warp/src/lib.rs b/warp/src/lib.rs
---- a/warp/src/lib.rs	2026-11-09 15:21:13
-+++ b/warp/src/lib.rs	2026-11-09 15:21:13
-@@ -17,6 +17,8 @@
- pub mod masque;
- pub mod masque_h2;
+diff --git a/warp/src/lib.rs b/warp/src/lib.rs
+index a19c38e..5051c76 100644
+--- a/warp/src/lib.rs
++++ b/warp/src/lib.rs
+@@ -20,6 +20,8 @@ pub mod masque_h2;
+ mod modes;
+ pub mod nat64;
  pub mod netstack;
 +#[cfg(unix)]
 +pub mod packet;
  pub mod noize;
+ pub mod opener;
  pub mod prober;
- pub mod psiphon;
-@@ -2683,7 +2685,7 @@
-         last_good = Some((peer, profile.clone(), profile_name));
- 
-         let started = Instant::now();
--        match run_wireguard_tunnel(identity.clone(), peer, profile, &listeners).await {
-+        match run_wireguard_tunnel(identity.clone(), peer, profile, &listeners, None).await {
-             Ok(()) => log::warn!("[-] WireGuard tunnel closed; reconnecting"),
-             Err(e) => log::warn!("[-] WireGuard tunnel ended: {e}; reconnecting"),
-         }
-@@ -2708,6 +2710,7 @@
-     peer: SocketAddr,
+diff --git a/warp/src/modes/wireguard.rs b/warp/src/modes/wireguard.rs
+index 74f935a..b5f6dd7 100644
+--- a/warp/src/modes/wireguard.rs
++++ b/warp/src/modes/wireguard.rs
+@@ -445,6 +445,7 @@ pub(crate) async fn run_wireguard(
+             profile,
+             wg_keepalive_secs(),
+             &listeners,
++            None,
+         )
+         .await
+         {
+@@ -473,6 +474,7 @@ pub(crate) async fn run_wireguard_tunnel(
      warpnoize: warpnoize::WarpNoizeConfig,
+     keepalive: u16,
      listeners: &Listeners,
-+    tun: Option<api::TunWaiter>,
++    tun: Option<crate::api::TunWaiter>,
  ) -> Result<()> {
      let private_key = identity.private_key_bytes()?;
      let peer_public = identity.peer_public_key_bytes()?;
-@@ -2741,12 +2744,33 @@
+@@ -505,12 +507,33 @@ pub(crate) async fn run_wireguard_tunnel(
          ipv4,
      );
  
@@ -162,7 +168,7 @@ diff -ruN a/warp/src/lib.rs b/warp/src/lib.rs
 +        Some(waiter) => {
 +            let (to_stack, stack_in) = tokio::sync::mpsc::channel(sysprofile::channel_capacity());
 +            let (stack_out, from_stack) = tokio::sync::mpsc::channel(sysprofile::channel_capacity());
-+            let router = packet::route(inbound_rx, outbound_tx, to_stack, from_stack, waiter);
++            let router = crate::packet::route(inbound_rx, outbound_tx, to_stack, from_stack, waiter);
 +            (stack_in, stack_out, Some(router))
 +        }
 +        #[cfg(not(unix))]
@@ -187,7 +193,7 @@ diff -ruN a/warp/src/lib.rs b/warp/src/lib.rs
      )?;
  
      let policy = exitloc::Policy::from_env();
-@@ -2754,6 +2778,7 @@
+@@ -518,6 +541,7 @@ pub(crate) async fn run_wireguard_tunnel(
  
      let tunnel_result = tokio::select! {
          result = tunnel.run(outbound_rx) => result,
@@ -195,10 +201,12 @@ diff -ruN a/warp/src/lib.rs b/warp/src/lib.rs
          reason = exit_policy_guard(&stack, &policy) => return Err(reason),
          never = listeners.serve(&stack) => match never {},
      };
-diff -ruN a/warp/src/packet.rs b/warp/src/packet.rs
---- a/warp/src/packet.rs	1970-01-01 03:30:00
-+++ b/warp/src/packet.rs	2026-11-09 15:21:13
-@@ -0,0 +1,234 @@
+diff --git a/warp/src/packet.rs b/warp/src/packet.rs
+new file mode 100644
+index 0000000..ed7b35d
+--- /dev/null
++++ b/warp/src/packet.rs
+@@ -0,0 +1,237 @@
 +//! Packet mode: the device's own IP packets go straight into WireGuard.
 +//!
 +//! Without it every app connection is ended twice on the phone — once by
@@ -296,7 +304,10 @@ diff -ruN a/warp/src/packet.rs b/warp/src/packet.rs
 +        if flags < 0 || unsafe { libc::fcntl(owned.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
 +            return Err(io::Error::last_os_error());
 +        }
-+        Ok(Tun(AsyncFd::new(owned)?))
++        // The fd is owned and stays open as long as the AsyncFd does.
++        #[allow(deprecated)]
++        let fd = AsyncFd::new(owned)?;
++        Ok(Tun(fd))
 +    }
 +
 +    async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
@@ -433,10 +444,11 @@ diff -ruN a/warp/src/packet.rs b/warp/src/packet.rs
 +        assert!(ends(&icmp).is_none());
 +    }
 +}
-diff -ruN a/warp/src/warpnoize.rs b/warp/src/warpnoize.rs
---- a/warp/src/warpnoize.rs	2026-11-09 15:21:13
-+++ b/warp/src/warpnoize.rs	2026-11-09 15:21:13
-@@ -139,13 +139,74 @@
+diff --git a/warp/src/warpnoize.rs b/warp/src/warpnoize.rs
+index bba1d26..180786a 100644
+--- a/warp/src/warpnoize.rs
++++ b/warp/src/warpnoize.rs
+@@ -139,13 +139,74 @@ impl WarpNoizeConfig {
          }
      }
  
@@ -499,7 +511,7 @@ diff -ruN a/warp/src/warpnoize.rs b/warp/src/warpnoize.rs
 +/// The named profile, with any AmneziaWG settings in `WARP_AWG` over it.
  pub fn from_profile(name: &str) -> WarpNoizeConfig {
 +    let profile = named_profile(name);
-+    match std::env::var("WARP_AWG") {
++    match crate::settings::var("WARP_AWG") {
 +        Ok(spec) if !spec.trim().is_empty() => profile.with_awg(&spec),
 +        _ => profile,
 +    }
@@ -511,12 +523,10 @@ diff -ruN a/warp/src/warpnoize.rs b/warp/src/warpnoize.rs
          "off" | "none" => WarpNoizeConfig::off(),
          "light" => WarpNoizeConfig::light(),
          "firewall" => WarpNoizeConfig::firewall(),
-@@ -423,6 +484,21 @@
-         let balanced = WarpNoizeConfig::balanced();
-         assert_ne!(from_profile("firewall").jc, balanced.jc);
+@@ -423,6 +484,21 @@ mod tests {
          assert_ne!(from_profile("gfw").jc, balanced.jc);
-+    }
-+
+     }
+ 
 +    #[test]
 +    fn amnezia_settings_override_the_profile() {
 +        let cfg = WarpNoizeConfig::off().with_awg("Jc = 5\nJmin = 30; Jmax = 20\nI1 = <r 10>\nH1 = 1\nS1 = 0");
@@ -530,6 +540,8 @@ diff -ruN a/warp/src/warpnoize.rs b/warp/src/warpnoize.rs
 +        let cfg = named_profile("AmneziaWG");
 +        assert_eq!((cfg.jc_before_hs, cfg.jmin, cfg.jmax), (4, 40, 70));
 +        assert!(cfg.i1.is_none());
-     }
- 
++    }
++
      #[test]
+     fn a_profile_name_is_matched_regardless_of_case_or_padding() {
+         assert_eq!(from_profile("  GFW  ").jc, WarpNoizeConfig::gfw().jc);

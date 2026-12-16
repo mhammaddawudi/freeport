@@ -1,6 +1,8 @@
---- a/warp/src/wireguard.rs	2026-11-12 23:04:10
-+++ b/warp/src/wireguard.rs	2026-11-12 23:04:10
-@@ -152,10 +152,14 @@
+diff --git a/warp/src/wireguard.rs b/warp/src/wireguard.rs
+index b5176fb..f8ee3d9 100644
+--- a/warp/src/wireguard.rs
++++ b/warp/src/wireguard.rs
+@@ -142,10 +142,14 @@ impl WgTunnel {
      }
  
      pub async fn run(self, mut outbound_rx: mpsc::Receiver<Vec<u8>>) -> Result<()> {
@@ -19,7 +21,7 @@
          let tunn_r = self.tunn.clone();
          let tunn_w = self.tunn.clone();
          let tunn_t = self.tunn.clone();
-@@ -178,7 +182,17 @@
+@@ -168,7 +172,17 @@ impl WgTunnel {
              let mut tmp = vec![0u8; MAX_PACKET];
              let mut transient_errors = 0u32;
              loop {
@@ -38,7 +40,7 @@
                      Ok(0) => {}
                      Ok(n) => {
                          transient_errors = 0;
-@@ -233,6 +247,7 @@
+@@ -223,6 +237,7 @@ impl WgTunnel {
              let mut out_buf = vec![0u8; MAX_PACKET];
              let mut post_hs_junk_sent = false;
              while let Some(ip_packet) = outbound_rx.recv().await {
@@ -46,7 +48,7 @@
                  let mut tunn = tunn_w.lock().await;
  
                  match tunn.encapsulate(&ip_packet, &mut out_buf) {
-@@ -273,6 +288,7 @@
+@@ -263,6 +278,7 @@ impl WgTunnel {
              let mut tmp = vec![0u8; MAX_PACKET];
              loop {
                  interval.tick().await;
@@ -54,7 +56,7 @@
                  let mut tunn = tunn_t.lock().await;
                  if let TunnResult::WriteToNetwork(pkt) = tunn.update_timers(&mut tmp) {
                      let mut pkt_vec = pkt.to_vec();
-@@ -288,12 +304,47 @@
+@@ -278,12 +294,47 @@ impl WgTunnel {
          });
  
          let stale_timeout = wg_stale_timeout();
@@ -102,13 +104,13 @@
                  if idle >= stale_timeout {
                      log::warn!(
                          "[wg] no valid data from peer {} in {:?}; tunnel considered dead",
-@@ -358,13 +409,23 @@
+@@ -346,13 +397,23 @@ fn health_check_pause() -> Duration {
      WG_HEALTHCHECK_INTERVAL - WG_HEALTHCHECK_JITTER + Duration::from_millis(offset)
  }
  
 +/// How long without a valid packet before the tunnel moves to a new local port.
 +fn wg_roam_after() -> Duration {
-+    let secs = std::env::var("WARP_WG_ROAM_SECS")
++    let secs = crate::settings::var("WARP_WG_ROAM_SECS")
 +        .ok()
 +        .and_then(|v| v.parse::<u64>().ok())
 +        .filter(|&v| v > 0)
@@ -117,7 +119,7 @@
 +}
 +
  fn wg_stale_timeout() -> Duration {
-     let secs = std::env::var("WARP_WG_STALE_SECS")
+     let secs = crate::settings::var("WARP_WG_STALE_SECS")
          .ok()
          .and_then(|v| v.parse::<u64>().ok())
          .filter(|&v| v > 0)

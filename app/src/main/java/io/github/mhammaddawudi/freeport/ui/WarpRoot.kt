@@ -110,6 +110,8 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
             testSubscription = viewModel::testSubscription,
             publicConfigs = viewModel::publicConfigs,
             use = viewModel::useConfig,
+            pinnedPublic = viewModel::pinnedPublic,
+            pinPublic = viewModel::pinPublic,
         )
     }
 

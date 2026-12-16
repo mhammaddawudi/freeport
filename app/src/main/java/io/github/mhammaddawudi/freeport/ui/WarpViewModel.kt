@@ -342,6 +342,17 @@ class WarpViewModel(application: Application) : AndroidViewModel(application) {
             warp.publicPool?.listing().orEmpty().also { if (it.isEmpty()) warp.preparePool() }
         }
 
+    /** The public config picked from the list, or null for automatic. */
+    fun pinnedPublic(): String? = warp.publicPool?.pinned
+
+    /** Picks a public config, or automatic with null; a running public session moves to it. */
+    fun pinPublic(id: String?) {
+        val pool = warp.publicPool ?: return
+        if (pool.pinned == id) return
+        pool.pinned = id
+        if (settings.value.protocol == Protocol.Configs) reconnectIfEngaged()
+    }
+
     fun testSubscription(id: String, speed: Boolean) {
         val keys = subs.value.configs.filter { it.source == id }.map { it.key }
         if (keys.isEmpty()) return

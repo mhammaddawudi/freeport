@@ -96,6 +96,18 @@ class ConfigFeed(
      * themselves, shuffled so phones do not all knock on the same few.
      */
     private suspend fun fetchVia(route: Int?): List<String> {
+        // Tested from inside Iran, quickest first: woven into whatever else is found.
+        val iran = IRAN_TESTED.firstNotNullOfOrNull { fetch(it, route) }
+        return fetchPools(route).let { bodies ->
+            when {
+                iran == null -> bodies
+                bodies.isEmpty() -> listOf(iran)
+                else -> listOf(interleave(iran.lines(), bodies.flatMap { it.lines() }).joinToString("\n"))
+            }
+        }
+    }
+
+    private suspend fun fetchPools(route: Int?): List<String> {
         if (includeCensus) {
             if (board.isNotEmpty()) {
                 val shared = runCatching { get("$board/v1/configs", route) }.getOrNull()
@@ -169,6 +181,20 @@ class ConfigFeed(
         /** The configs that answered in the daily census, quickest first (`.github/workflows/configs.yml`). */
         val CENSUS = Source("mhammaddawudi/freeport", "configs", "alive.txt")
         private const val MIN_CENSUS = 50
+
+        /**
+         * CoreForge: configs tested from inside Iran whose exit is really the
+         * US or Canada, quickest first, refreshed every six hours. The same
+         * list twice: plain, and in base64 when the plain file is out of reach.
+         */
+        val IRAN_TESTED = listOf(
+            Source("paranoideveloper/CoreForge-Collector6", "main", "subscription_raw.txt"),
+            Source("paranoideveloper/CoreForge-Collector6", "main", "subscription_base64.txt"),
+        )
+
+        /** One from each list in turn, so a sieve that stops early has tried both. */
+        internal fun interleave(first: List<String>, second: List<String>): List<String> =
+            (0 until maxOf(first.size, second.size)).flatMap { listOfNotNull(first.getOrNull(it), second.getOrNull(it)) }
 
         /** Large, frequently refreshed, mixed-protocol collections. */
         val SOURCES = listOf(

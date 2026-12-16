@@ -101,6 +101,9 @@ class ConfigsActions(
     val use: (String?) -> Unit,
     /** Connects with [Protocol.Mine] or [Protocol.Configs], or disconnects it when it already runs. */
     val toggle: (Protocol) -> Unit,
+    /** The public config picked from the list, null for automatic. */
+    val pinnedPublic: () -> String? = { null },
+    val pinPublic: (String?) -> Unit = {},
 )
 
 /** Opens the QR dialog for a (title, link) pair; set by [ConfigsScreen]. */
@@ -136,6 +139,7 @@ fun ConfigsScreen(
     var qr by remember { mutableStateOf<Pair<String, String>?>(null) }
     var expanded by rememberSaveable { mutableStateOf(initiallyOpen(subs)) }
     var pool by remember { mutableStateOf<List<PublicNames.Listed>>(emptyList()) }
+    var pinned by remember { mutableStateOf(actions.pinnedPublic()) }
     LaunchedEffect(page) {
         while (page == V2RayPage.Public) {
             pool = runCatching { actions.publicConfigs() }.getOrDefault(pool)
@@ -173,7 +177,15 @@ fun ConfigsScreen(
                 item {
                     PublicPoolCard(inUse = protocol == Protocol.Configs, modifier = Modifier.padding(horizontal = 20.dp))
                 }
-                publicItems(pool, if (protocol == Protocol.Configs && state is ConnectionState.Connected) activeName else null)
+                publicItems(
+                    pool = pool,
+                    live = if (protocol == Protocol.Configs && state is ConnectionState.Connected) activeName else null,
+                    pinned = pinned,
+                    onPick = { id ->
+                        pinned = id
+                        actions.pinPublic(id)
+                    },
+                )
             }
         }
 
@@ -596,8 +608,13 @@ private fun ConfigMenu(config: UserConfig, actions: ConfigsActions) {
 
 // ---- Public pool ----
 
-/** Read-only: the pool picks the config, and its links never leave the app. */
-private fun LazyListScope.publicItems(pool: List<PublicNames.Listed>, live: String?) {
+/** Automatic, or one config picked by hand; either way its link never leaves the app. */
+private fun LazyListScope.publicItems(
+    pool: List<PublicNames.Listed>,
+    live: String?,
+    pinned: String?,
+    onPick: (String?) -> Unit,
+) {
     item(key = "pool-note") {
         Text(
             stringResource(if (pool.isEmpty()) R.string.configs_pool_empty else R.string.configs_pool_note),
@@ -606,14 +623,26 @@ private fun LazyListScope.publicItems(pool: List<PublicNames.Listed>, live: Stri
             modifier = Modifier.padding(horizontal = 26.dp, vertical = 10.dp),
         )
     }
-    items(pool, key = { "pool-" + it.name }) { listed ->
+    if (pool.isNotEmpty()) {
+        item(key = "pool-auto") {
+            ConfigRow(
+                title = stringResource(R.string.protocol_auto),
+                subtitle = stringResource(R.string.configs_public_auto_hint),
+                selected = pinned == null,
+                live = false,
+                result = null,
+                onClick = { onPick(null) },
+            )
+        }
+    }
+    items(pool, key = { "pool-" + it.id.ifEmpty { it.name } }) { listed ->
         ConfigRow(
             title = listed.name,
             subtitle = if (listed.kbps > 0) "${listed.kbps} KB/s" else "",
-            selected = listed.name == live,
+            selected = pinned != null && listed.id == pinned,
             live = listed.name == live,
             result = Result("${listed.delayMs} ms", if (listed.delayMs < 800) WarpColors.Mint else WarpColors.Amber),
-            onClick = {},
+            onClick = { onPick(listed.id) },
         )
     }
 }

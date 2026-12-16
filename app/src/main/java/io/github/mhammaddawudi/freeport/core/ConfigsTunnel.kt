@@ -42,6 +42,20 @@ class ConfigsTunnel(
     @Volatile private var openedAt = 0L
     @Volatile private var deepAt = 0L
 
+    private val pinFile = File(folder, "pinned.txt")
+
+    /** The config the user picked from the list, by [PublicNames.idOf]; null for automatic. */
+    var pinned: String?
+        get() = runCatching { pinFile.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+        set(value) {
+            runCatching {
+                folder.mkdirs()
+                if (value.isNullOrEmpty()) pinFile.delete() else pinFile.writeText(value)
+            }
+            // Leaving a config by choice is not its failure.
+            current = null
+        }
+
     /** One pool build at a time: the first one in the background, or the one a connection needs. */
     private val building = kotlinx.coroutines.sync.Mutex()
 
@@ -88,6 +102,12 @@ class ConfigsTunnel(
 
     /** True once a pooled config carries; the quickest that carries video wins. */
     private suspend fun tryPool(network: String, socksPort: Int, started: Long, timeoutMs: Long): Boolean {
+        // A picked config goes first; when it does not carry, the pool takes over.
+        pinned?.let(pool::find)?.let { link ->
+            if (tryLink(link, socksPort) != null) return chose(network, link)
+            log.warn("[-] configs: the chosen config did not carry; picking automatically")
+            pool.markFailed(network, link)
+        }
         // A slower one that works is kept in hand in case nothing better turns up.
         var fallback: Pair<ShareLink, Long>? = null
         for (link in pool.candidates(network).take(MAX_TRIES)) {

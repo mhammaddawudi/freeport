@@ -56,6 +56,7 @@
     <string name="language_english">English</string>
     <string name="language_persian">فارسی</string>
     <string name="language_chinese">简体中文</string>
+    <string name="language_russian">Русский</string>
 
     <string name="scan_turbo">خێرا</string>
     <string name="scan_turbo_desc">لە یەکەم ڕێگای وەڵامدەر دەوەستێت.</string>
@@ -249,7 +250,7 @@
     <string name="configs_sub_left">%s ماوە</string>
     <string name="configs_sub_unlimited">بێسنوور</string>
     <string name="configs_sub_days_left">%d ڕۆژ ماوە</string>
-    <string name="configs_public_how">بۆ پەیوەندیکردن دوگمەی خوارەوە دابگرە. فریپۆرت خێراترین کانفیگی تاقیکراو لەسەر تۆڕەکەت هەڵدەبژێرێت.</string>
+    <string name="configs_public_how">بۆ پەیوەندیکردن دوگمەی خوارەوە دابگرە. لەسەر ئۆتۆماتیک بیهێڵەوە بۆ خێراترین کانفیگی تاقیکراو، یان یەکێک دابگرە بۆ بەکارهێنانی ئەو.</string>
     <string name="configs_status_connected">پەیوەستە</string>
     <string name="configs_status_connecting">پەیوەندیدەکات…</string>
     <string name="configs_status_failed">پەیوەندی نەکرا</string>
@@ -258,6 +259,7 @@
     <string name="configs_manual_group">زیادکراو بە دەست</string>
     <string name="configs_menu_ping">تاقیکردنەوەی پینگ</string>
     <string name="configs_menu_speed">تاقیکردنەوەی خێرایی</string>
+    <string name="configs_public_auto_hint">خێراترین کانفیگ کە لەسەر تۆڕەکەت کاردەکات، خۆکارانە هەڵدەبژێردرێت.</string>
     <string name="configs_pool_note">کۆنفیگەکانی خودی فریپۆرت کە لەسەر تۆڕەکەت تاقیکراونەتەوە. لێرە بەکاردێن بەڵام کۆپی ناکرێن.</string>
     <string name="configs_pool_empty">هێشتا هیچ کۆنفیگێکی تاقیکراوە لەسەر ئەم تۆڕە نییە.</string>
     <string name="configs_qr_too_long">بۆ QR زۆر درێژە؛ بەستەرەکە کۆپی بکە.</string>

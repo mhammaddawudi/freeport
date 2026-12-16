@@ -55,6 +55,7 @@
     <string name="language_english">English</string>
     <string name="language_persian">فارسی</string>
     <string name="language_chinese">简体中文</string>
+    <string name="language_russian">Русский</string>
 
     <string name="section_advanced">پیشرفته</string>
     <string name="advanced_title">تنظیمات دقیق‌تر</string>
@@ -247,7 +248,7 @@
     <string name="configs_sub_left">%s باقی‌مانده</string>
     <string name="configs_sub_unlimited">نامحدود</string>
     <string name="configs_sub_days_left">%d روز مانده</string>
-    <string name="configs_public_how">برای اتصال دکمه‌ی پایین را بزنید. فری‌پورت سریع‌ترین کانفیگ تست‌شده روی شبکه‌ی شما را انتخاب می‌کند.</string>
+    <string name="configs_public_how">برای اتصال دکمه‌ی پایین را بزنید. روی اتوماتیک بماند تا سریع‌ترین کانفیگ تست‌شده انتخاب شود، یا یکی را بزنید تا همان استفاده شود.</string>
     <string name="configs_status_connected">متصل</string>
     <string name="configs_status_connecting">در حال اتصال…</string>
     <string name="configs_status_failed">وصل نشد</string>
@@ -256,6 +257,7 @@
     <string name="configs_manual_group">افزوده‌شده دستی</string>
     <string name="configs_menu_ping">تست پینگ</string>
     <string name="configs_menu_speed">تست سرعت</string>
+    <string name="configs_public_auto_hint">سریع‌ترین کانفیگی که روی شبکه‌ی شما کار می‌کند، خودکار انتخاب می‌شود.</string>
     <string name="configs_pool_note">کانفیگ‌های خود فری‌پورت که روی شبکه‌ی شما تست شده‌اند. اینجا قابل استفاده‌اند ولی کپی نمی‌شوند.</string>
     <string name="configs_pool_empty">هنوز کانفیگ تست‌شده‌ای روی این شبکه نیست. بعد از اولین تست اینجا نمایش داده می‌شوند.</string>
     <string name="configs_qr_too_long">برای کیوآرکد خیلی طولانی است؛ لینک را کپی کنید.</string>

@@ -55,6 +55,7 @@
     <string name="language_english">English</string>
     <string name="language_persian">فارسی</string>
     <string name="language_chinese">简体中文</string>
+    <string name="language_russian">Русский</string>
 
     <string name="section_advanced">Advanced</string>
     <string name="advanced_title">Finer settings</string>
@@ -247,7 +248,7 @@
     <string name="configs_sub_left">%s left</string>
     <string name="configs_sub_unlimited">Unlimited</string>
     <string name="configs_sub_days_left">%d days left</string>
-    <string name="configs_public_how">Press the button below to connect. Freeport picks the fastest tested config on your network.</string>
+    <string name="configs_public_how">Press the button below to connect. Leave it on Automatic for the fastest tested config, or tap one to use that one.</string>
     <string name="configs_status_connected">Connected</string>
     <string name="configs_status_connecting">Connecting…</string>
     <string name="configs_status_failed">Could not connect</string>
@@ -256,6 +257,7 @@
     <string name="configs_manual_group">Added by hand</string>
     <string name="configs_menu_ping">Test ping</string>
     <string name="configs_menu_speed">Test speed</string>
+    <string name="configs_public_auto_hint">The fastest config that works on your network, chosen for you.</string>
     <string name="configs_pool_note">Freeport\'s own configs, tested on your network. They can be used here but not copied.</string>
     <string name="configs_pool_empty">No tested configs on this network yet. They appear after the first test.</string>
     <string name="configs_qr_too_long">Too long for a QR code; copy the link instead.</string>
