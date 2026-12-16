@@ -106,6 +106,42 @@ class ConfigTester(
         }
     }
 
+    /** The country each of [links] exits from, by Cloudflare's trace, keyed by link; missing when it does not answer. */
+    suspend fun exitCountries(links: List<ShareLink>): Map<String, String> {
+        if (links.isEmpty()) return emptyMap()
+        val routes = freePorts(links.size).zip(links) { port, link -> Xray.Route(link, port) }
+        val running = xray.start(routes, "exit").getOrElse {
+            if (links.size == 1) return emptyMap()
+            val half = links.size / 2
+            return exitCountries(links.take(half)) + exitCountries(links.drop(half))
+        }
+        return running.use {
+            coroutineScope {
+                routes.map { route -> async(Dispatchers.IO) { exitCountry(route.port)?.let { route.link.key to it } } }
+                    .awaitAll().filterNotNull().toMap()
+            }
+        }
+    }
+
+    /** Cloudflare's `loc=` for whoever asks through [port]: where the config leaves. */
+    private fun exitCountry(port: Int): String? = runCatching {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+            socket.soTimeout = PROBE_TIMEOUT_MS
+            val output = socket.getOutputStream()
+            val input = DataInputStream(socket.getInputStream())
+            output.write(byteArrayOf(0x05, 0x01, 0x00))
+            input.readFully(ByteArray(2))
+            val host = PROBE_HOST.toByteArray(Charsets.US_ASCII)
+            output.write(byteArrayOf(0x05, 0x01, 0x00, 0x03, host.size.toByte()) + host + byteArrayOf(0x00, 0x50))
+            val reply = ByteArray(10).also { input.readFully(it) }
+            if (reply[1] != 0x00.toByte()) return@use null
+            output.write("GET /cdn-cgi/trace HTTP/1.1\r\nHost: $PROBE_HOST\r\nConnection: close\r\n\r\n".toByteArray())
+            input.bufferedReader().lineSequence().firstOrNull { it.startsWith("loc=") }?.removePrefix("loc=")?.trim()
+                ?.takeIf { it.length == 2 }
+        }
+    }.getOrNull()
+
     /**
      * A plain HTTP request through the SOCKS port, timed to its answer. Xray
      * grants a SOCKS connect before it reaches anything, so only an answer

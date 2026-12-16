@@ -193,7 +193,7 @@ class ConfigFeed(
         )
 
         /** One from each list in turn, so a sieve that stops early has tried both. */
-        internal fun interleave(first: List<String>, second: List<String>): List<String> =
+        internal fun <T> interleave(first: List<T>, second: List<T>): List<T> =
             (0 until maxOf(first.size, second.size)).flatMap { listOfNotNull(first.getOrNull(it), second.getOrNull(it)) }
 
         /** Large, frequently refreshed, mixed-protocol collections. */
