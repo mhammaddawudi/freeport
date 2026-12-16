@@ -1,6 +1,4 @@
-for file in alive canada fastest; do
-            curl -fsS -m 20 "https://purge.jsdelivr.net/gh/${{ github.repository }}@configs/$file.txt" > /dev/null || true
-          done# The daily census of public V2Ray configs: every config in the collections
+# The daily census of public V2Ray configs: every config in the collections
 # the app reads is tested through Xray, and those that answer are published,
 # quickest first, as alive.txt on the `configs` branch. The app fetches that
 # short list before the collections themselves.
