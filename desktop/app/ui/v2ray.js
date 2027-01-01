@@ -9,7 +9,7 @@ const V2ray = (() => {
   const MANUAL = "manual";
   const QR_MAX = 1800;
   const SCAN_EDGE = 1400;
-  const view = { page: "mine", mine: null, pool: [], pinned: null, open: null, timer: null };
+  const view = { page: "public", mine: null, pool: [], pinned: null, open: null, timer: null };
   const el = (id) => document.getElementById(id);
 
   function isV2ray(protocol) {
@@ -166,9 +166,14 @@ const V2ray = (() => {
     await addText(text);
   }
 
-  // Reads a picture into grey bytes; the QR code is found on the Rust side.
   async function scanFile(file) {
-    if (!file) return;
+    const text = await readQr(file);
+    if (text) await addText(text);
+  }
+
+  // Reads a picture into grey bytes; the QR code is found on the Rust side.
+  async function readQr(file) {
+    if (!file) return "";
     try {
       const bitmap = await createImageBitmap(file);
       const scale = Math.min(1, SCAN_EDGE / Math.max(bitmap.width, bitmap.height));
@@ -187,11 +192,12 @@ const V2ray = (() => {
         grey[p] = (rgba[i] * 299 + rgba[i + 1] * 587 + rgba[i + 2] * 114) / 1000 | 0;
       }
       const found = await call("qr_read", { width, height, grey });
-      if (!found || !found.length) return toast(t("configs_scan_none"));
-      await addText(found.join("\n"));
+      if (found && found.length) return found.join("\n");
     } catch (error) {
-      toast(t("configs_scan_none"));
+      /* not a picture: told below */
     }
+    toast(t("configs_scan_none"));
+    return "";
   }
 
   // ---- Testing and choosing ----
@@ -479,11 +485,23 @@ const V2ray = (() => {
   function showPage(page) {
     view.page = page;
     const pages = el("v2-pages");
-    pages.style.setProperty("--i", page === "mine" ? 0 : 1);
+    pages.style.setProperty("--i", page === "public" ? 0 : 1);
     pages.querySelectorAll(".opt").forEach((opt) => opt.classList.toggle("on", opt.dataset.page === page));
     el("v2-mine").hidden = page !== "mine";
     el("v2-public").hidden = page !== "public";
     refresh();
+  }
+
+  // The public pool comes first, unless the person's own configs carry the session now.
+  function placeOnce() {
+    if (view.placed) return;
+    view.placed = true;
+    showPage(state.status.protocol === OWN && owns() ? "mine" : "public");
+  }
+
+  function showPublic() {
+    view.placed = true;
+    showPage("public");
   }
 
   // Polls while the tab is open: tests and updates finish in the background.
@@ -491,6 +509,7 @@ const V2ray = (() => {
     clearInterval(view.timer);
     view.timer = null;
     if (!showing) return closeMenu();
+    placeOnce();
     refresh();
     view.timer = setInterval(refresh, 1500);
   }
@@ -511,5 +530,5 @@ const V2ray = (() => {
     document.querySelector("main").addEventListener("scroll", closeMenu, { passive: true });
   }
 
-  return { init, visible, renderBar, owns, isV2ray, render: () => view.mine && render() };
+  return { init, visible, showPublic, renderBar, owns, isV2ray, render: () => view.mine && render(), kit: { node, call, ltr, menuButton, closeMenu, readQr } };
 })();

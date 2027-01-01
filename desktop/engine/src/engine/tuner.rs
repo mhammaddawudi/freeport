@@ -198,12 +198,6 @@ impl Tuner {
             .unwrap_or(tries[0])
     }
 
-    /// The best speed measured for `protocol`, any profile; None when never measured.
-    pub fn measured(&self, protocol: Protocol) -> Option<u64> {
-        let at = now();
-        every_recipe(protocol).into_iter().filter_map(|r| self.read(&key(protocol, r), at)).max()
-    }
-
     /// What Automatic expects of `protocol`: its measured best, or a prior.
     pub fn expected(&self, protocol: Protocol) -> u64 {
         self.expected_at(protocol, now())

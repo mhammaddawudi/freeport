@@ -1,6 +1,8 @@
 package io.github.mhammaddawudi.freeport.core
 
-import org.junit.Assert.assertEquals
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.DataInputStream
 import java.net.ServerSocket
@@ -28,7 +30,8 @@ class SocksProbeTest {
                         input.readFully(ByteArray(3))
                         output.write(byteArrayOf(5, 0))
                         val head = ByteArray(5).also { input.readFully(it) }
-                        input.readFully(ByteArray(head[4].toInt() + 2))
+                        // An address is four bytes, the first already read; a name says its length.
+                        input.readFully(ByteArray(if (head[3].toInt() == 1) 5 else head[4].toInt() + 2))
                         output.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
                         if (answers(index)) output.write("HTTP/1.1 204 No Content\r\n\r\n".toByteArray())
                         Thread.sleep(10_000)
@@ -41,14 +44,19 @@ class SocksProbeTest {
     }
 
     @Test
-    fun aTunnelThatAnswersEveryConnectionOpensAll() {
-        assertEquals(SocksProbe.OPENS_TRIED, SocksProbe.opens(proxy { true }, timeoutMs = 1_000))
+    fun aTunnelThatAnswersIsFoundHealthyAtOnce() = runBlocking {
+        val port = proxy { true }
+        val started = System.nanoTime()
+        assertTrue(SocksProbe.healthy(port, SocksProbe.OPENS_NEEDED))
+        assertTrue(SocksProbe.healthy(port))
+        assertTrue("no waiting for the slowest", (System.nanoTime() - started) / 1_000_000 < 2_000)
     }
 
     @Test
-    fun aTunnelThatDropsMostNewConnectionsFailsEarly() {
-        val opened = SocksProbe.opens(proxy { it == 0 }, timeoutMs = 500)
-        assertEquals(1, opened)
-        assert(opened < SocksProbe.OPENS_NEEDED)
+    fun aTunnelThatDropsMostNewConnectionsIsNotHealthy() = runBlocking {
+        val port = proxy { it == 0 }
+        val started = System.nanoTime()
+        assertFalse(SocksProbe.healthy(port, SocksProbe.OPENS_NEEDED, withinMs = 600))
+        assertTrue("given up on time", (System.nanoTime() - started) / 1_000_000 < 1_500)
     }
 }

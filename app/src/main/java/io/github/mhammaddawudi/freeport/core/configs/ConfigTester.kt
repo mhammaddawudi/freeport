@@ -91,17 +91,17 @@ class ConfigTester(
         }
     }
 
-    /** Measures the download through each of [healthy], one at a time so they do not share the line. */
-    /** Each config's download, one after another; [windowMs] each, long enough to see a reel's pace. */
-    suspend fun measure(healthy: List<Healthy>, windowMs: Long = SPEED_WINDOW_MS): List<Healthy> {
+    /** Each config's download, one after another; [windowMs] each, long enough to see a reel's pace, and with [uploads] whether it sends too. */
+    suspend fun measure(healthy: List<Healthy>, windowMs: Long = SPEED_WINDOW_MS, uploads: Boolean = false): List<Healthy> {
         if (healthy.isEmpty()) return emptyList()
         val routes = freePorts(healthy.size).zip(healthy) { port, h -> Xray.Route(h.link, port) }
         val running = xray.start(routes, "speed").getOrElse { return healthy }
         return running.use {
             routes.zip(healthy) { route, h ->
                 val kbps = ThroughputProbe.measure(route.port, SPEED_BYTES, windowMs)?.kbps ?: 0
-                log.info("[*] configs: ${h.link.label} carries $kbps KB/s (${h.delayMs}ms)")
-                h.copy(kbps = kbps)
+                val sends = !uploads || kbps == 0L || (ThroughputProbe.upload(route.port, UPLOAD_BYTES, UPLOAD_WINDOW_MS) ?: 0) > 0
+                log.info("[*] configs: ${h.link.label} carries $kbps KB/s (${h.delayMs}ms)${if (sends) "" else ", but uploads stall"}")
+                h.copy(kbps = rated(kbps, sends))
             }
         }
     }
@@ -180,6 +180,11 @@ class ConfigTester(
         private const val PROBE_TIMEOUT_MS = 8_000
         private const val SPEED_BYTES = 3_000_000
         private const val SPEED_WINDOW_MS = 3_000L
+        private const val UPLOAD_BYTES = 96 * 1024
+        private const val UPLOAD_WINDOW_MS = 3_000L
+
+        /** A config that takes nothing in still plays videos, but messages and photos hang: it ranks far behind. */
+        internal fun rated(kbps: Long, sends: Boolean): Long = if (sends) kbps else kbps / 4
 
         /** [count] ports nothing listens on right now. */
         fun freePorts(count: Int): List<Int> {

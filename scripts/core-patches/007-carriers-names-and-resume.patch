@@ -1,0 +1,1192 @@
+diff -ruN a/warp/src/api.rs b/warp/src/api.rs
+--- a/warp/src/api.rs	2027-01-01 01:05:39
++++ b/warp/src/api.rs	2027-01-01 01:42:11
+@@ -349,6 +349,17 @@
+     pub rtt_ms: u64,
+ }
+ 
++/// The server name a MASQUE scan or tunnel goes by now, for a caller that keeps it for the next
++/// start; none when the setting names nothing usable.
++pub async fn masque_name(h2: Option<bool>) -> Option<String> {
++    crate::masque_h2::on_carrier(h2, async { crate::sni::current().ok() }).await
++}
++
++/// Puts `name`, one that worked before, first for the scans and tunnels on this carrier.
++pub async fn prefer_masque_name(h2: Option<bool>, name: &str) {
++    crate::masque_h2::on_carrier(h2, async { crate::sni::adopt(name) }).await
++}
++
+ impl Endpoint {
+     pub fn socket(&self) -> SocketAddr {
+         SocketAddr::new(self.ip, self.port)
+@@ -358,6 +369,8 @@
+ #[derive(Debug, Clone)]
+ pub struct ScanRequest {
+     pub transport: Transport,
++    /// HTTP/2 or HTTP/3 for this scan alone; with none WARP_MASQUE_HTTP2 decides.
++    pub h2: Option<bool>,
+     pub mode: String,
+     pub ip: prober::IpScan,
+     pub ports: Vec<u16>,
+@@ -371,6 +384,7 @@
+     pub fn for_transport(transport: Transport) -> Self {
+         Self {
+             transport,
++            h2: None,
+             mode: "balanced".to_string(),
+             ip: prober::IpScan::V4,
+             ports: transport.default_ports(),
+@@ -415,6 +429,15 @@
+     cancel: &Cancel,
+     keep: usize,
+ ) -> Result<Vec<Endpoint>> {
++    crate::masque_h2::on_carrier(request.h2, scan_on_carrier(identity, request, cancel, keep)).await
++}
++
++async fn scan_on_carrier(
++    identity: &Identity,
++    request: &ScanRequest,
++    cancel: &Cancel,
++    keep: usize,
++) -> Result<Vec<Endpoint>> {
+     match request.transport {
+         Transport::Masque => {
+             let probe = prober::MasqueProbe {
+@@ -485,6 +508,8 @@
+ #[derive(Debug, Clone)]
+ pub struct TunnelSpec {
+     pub transport: Transport,
++    /// HTTP/2 or HTTP/3 for this tunnel alone; with none WARP_MASQUE_HTTP2 decides.
++    pub h2: Option<bool>,
+     pub socks: SocketAddr,
+     pub http: Option<SocketAddr>,
+     /// The ECHConfigList the MASQUE handshakes of the job offer, the tunnel's and the check's;
+@@ -502,6 +527,7 @@
+     pub fn for_transport(transport: Transport) -> Self {
+         Self {
+             transport,
++            h2: None,
+             socks: SocketAddr::from(([127, 0, 0, 1], 1819)),
+             http: None,
+             ech: None,
+@@ -644,7 +670,7 @@
+             Some(e) = breaks.recv() => Err(e),
+         }
+     };
+-    guard(cancel, attempt).await
++    crate::masque_h2::on_carrier(spec.h2, guard(cancel, attempt)).await
+ }
+ 
+ #[cfg(test)]
+diff -ruN a/warp/src/cli.rs b/warp/src/cli.rs
+--- a/warp/src/cli.rs	2027-01-01 01:05:39
++++ b/warp/src/cli.rs	2027-01-01 01:42:11
+@@ -203,11 +203,10 @@
+   --masque-sni <names>     the server names the MASQUE handshakes, over HTTP/3 and
+                            HTTP/2, put in their ClientHello: one name to always
+                            send it, a comma list to pick from, or auto (default:
+-                           www.cloudflare.com first, then a few more names of
+-                           Cloudflare's own). A scan tries about one gateway in
+-                           four with another name of the list, or with another
+-                           opener; when only those answer, the run moves to
+-                           that and keeps it for the next start. The WARP
++                           chatgpt.com first, then some thirty more names behind
++                           Cloudflare). A scan spreads its gateways over the
++                           names and openers; the run goes on with the one that
++                           answered and keeps it for the next start. The WARP
+                            client sends
+                            consumer-masque.cloudflareclient.com; the HTTP host,
+                            the :authority of the CONNECT request, stays
+diff -ruN a/warp/src/consts.rs b/warp/src/consts.rs
+--- a/warp/src/consts.rs	2027-01-01 01:05:39
++++ b/warp/src/consts.rs	2027-01-01 01:42:11
+@@ -12,7 +12,7 @@
+ pub const CONNECT_SNI: &str = "consumer-masque.cloudflareclient.com";
+ /// The server name the MASQUE handshakes send unless --masque-sni names another, in place of
+ /// CONNECT_SNI, the one the WARP client sends.
+-pub const DEFAULT_MASQUE_SNI: &str = "www.cloudflare.com";
++pub const DEFAULT_MASQUE_SNI: &str = "chatgpt.com";
+ pub const L4_CONNECT_SNI: &str = "consumer-masque-proxy.cloudflareclient.com";
+ pub const CONNECT_URI: &str = "https://cloudflareaccess.com";
+ 
+diff -ruN a/warp/src/dns.rs b/warp/src/dns.rs
+--- a/warp/src/dns.rs	2027-01-01 01:05:39
++++ b/warp/src/dns.rs	2027-01-01 02:05:05
+@@ -17,7 +17,7 @@
+ const SVCPARAM_ECH: u16 = 5;
+ 
+ /// How long the lookup of the ECHConfigList may take, over any transport.
+-const ECH_LOOKUP_TIMEOUT: Duration = Duration::from_secs(12);
++const ECH_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
+ 
+ /// Over UDP the question goes out again after this long without an answer, until the
+ /// lookup gives up.
+diff -ruN a/warp/src/ffi.rs b/warp/src/ffi.rs
+--- a/warp/src/ffi.rs	2027-01-01 01:05:39
++++ b/warp/src/ffi.rs	2027-01-01 01:42:11
+@@ -232,7 +232,13 @@
+ 
+ #[derive(serde::Deserialize)]
+ struct ScanPayload {
++    /// MASQUE only: HTTP/2 (true) or HTTP/3 (false) for this job alone.
+     #[serde(default)]
++    http2: Option<bool>,
++    /// MASQUE only: the server name that worked here before, tried first.
++    #[serde(default)]
++    name: Option<String>,
++    #[serde(default)]
+     transport: Option<String>,
+     #[serde(default)]
+     mode: Option<String>,
+@@ -250,6 +256,12 @@
+ 
+ #[derive(serde::Deserialize)]
+ struct TunnelPayload {
++    /// MASQUE only: HTTP/2 (true) or HTTP/3 (false) for this job alone.
++    #[serde(default)]
++    http2: Option<bool>,
++    /// MASQUE only: the server name that worked here before, tried first.
++    #[serde(default)]
++    name: Option<String>,
+     /// WireGuard only: wait for a TUN descriptor (`warp_tunnel_attach_tun`)
+     /// and carry the device's packets directly.
+     #[serde(default)]
+@@ -406,6 +418,8 @@
+         let transport = transport_of(&payload.transport);
+ 
+         let mut request = api::ScanRequest::for_transport(transport);
++        request.h2 = payload.http2;
++        let name = payload.name.clone();
+         if let Some(profile) = &payload.profile {
+             request = request.with_profile(profile);
+         }
+@@ -433,6 +447,9 @@
+         spawn_job(move |cancel| async move {
+             let mut request = request;
+             request.ech_config_list = job_ech(want_ech, request.transport).await?;
++            if let Some(name) = &name {
++                api::prefer_masque_name(request.h2, name).await;
++            }
+             let mut found = api::scan_ranked(&identity, &request, &cancel, SCAN_KEEP)
+                 .await
+                 .map_err(describe)?;
+@@ -440,8 +457,13 @@
+                 return Err(describe(crate::error::WarpError::NoCleanEndpoint));
+             }
+             let endpoint = found.remove(0);
+-            // `also` is the runners-up, best first; callers that only read `endpoint` are unchanged.
+-            Ok(json!({"endpoint": endpoint, "also": found}))
++            let name = match request.transport {
++                api::Transport::Masque => api::masque_name(request.h2).await,
++                api::Transport::WireGuard => None,
++            };
++            // `also` is the runners-up, best first, and `name` the server name the winner
++            // answered to; callers that only read `endpoint` are unchanged.
++            Ok(json!({"endpoint": endpoint, "also": found, "name": name}))
+         })
+     })
+ }
+@@ -449,6 +471,7 @@
+ fn tunnel_spec_of(payload: &TunnelPayload) -> std::result::Result<api::TunnelSpec, String> {
+     let transport = transport_of(&payload.transport);
+     let mut spec = api::TunnelSpec::for_transport(transport);
++    spec.h2 = payload.http2;
+ 
+     if let Some(profile) = &payload.profile {
+         spec = spec.with_profile(profile);
+@@ -493,6 +516,7 @@
+         let peer = socket_of(&payload.peer, "the peer address")?;
+         let mut spec = tunnel_spec_of(&payload)?;
+         let want_ech = payload.ech.unwrap_or(false);
++        let name = payload.name.clone();
+         let slot = (payload.packet.unwrap_or(false) && spec.transport == api::Transport::WireGuard).then(|| {
+             let (slot, waiter) = api::tun_slot();
+             spec.tun = Some(waiter);
+@@ -502,6 +526,9 @@
+         let reply = spawn_job(move |cancel| async move {
+             let mut spec = spec;
+             spec.ech = job_ech(want_ech, spec.transport).await?;
++            if let Some(name) = &name {
++                api::prefer_masque_name(spec.h2, name).await;
++            }
+ 
+             match api::connect(&identity, peer, &spec, &cancel).await {
+                 Ok(()) => Ok(json!({"state": "closed"})),
+diff -ruN a/warp/src/handoff.rs b/warp/src/handoff.rs
+--- a/warp/src/handoff.rs	2027-01-01 01:05:39
++++ b/warp/src/handoff.rs	2027-01-01 01:42:11
+@@ -627,7 +627,7 @@
+         };
+         let task = tokio::spawn(crate::upstream::through(
+             upstream.clone(),
+-            masque_h2::run(h2_cfg, internals, None, Some(ready_tx)),
++            masque_h2::run(h2_cfg, internals, None, Some(ready_tx), None),
+         ));
+         let mut bootstrap = BootstrapH2 {
+             outbound_tx: chans.outbound_tx,
+diff -ruN a/warp/src/masque_h2.rs b/warp/src/masque_h2.rs
+--- a/warp/src/masque_h2.rs	2027-01-01 01:05:39
++++ b/warp/src/masque_h2.rs	2027-01-01 01:42:11
+@@ -23,6 +23,7 @@
+ }
+ use crate::fragment::{FragmentConfig, FragmentingStream};
+ use crate::masque::{self, Capsule, CapsuleParser};
++use crate::netstack::StackHandle;
+ use crate::quic::{AssignedAddr, Control, Internals};
+ use crate::tls;
+ 
+@@ -85,6 +86,7 @@
+     builder
+ }
+ 
++#[derive(Clone)]
+ pub struct H2TunnelConfig {
+     pub peer: SocketAddr,
+     pub sni: String,
+@@ -133,11 +135,29 @@
+         .and_then(|v| v.parse::<u64>().ok())
+         .filter(|&v| v > 0)
+         .map(|v| v.min(86_400))
+-        .unwrap_or(20);
++        .unwrap_or(7);
+     Duration::from_secs(secs)
+ }
+ 
++tokio::task_local! {
++    /// The carrier of one scan or tunnel, over the process-wide WARP_MASQUE_HTTP2, so that an
++    /// HTTP/2 scan and an HTTP/3 one can run side by side.
++    static CARRIER: bool;
++}
++
++/// Runs `work` on HTTP/2 (`Some(true)`) or HTTP/3 (`Some(false)`) whatever WARP_MASQUE_HTTP2
++/// says; with `None` the setting decides, as before.
++pub async fn on_carrier<F: std::future::Future>(h2: Option<bool>, work: F) -> F::Output {
++    match h2 {
++        Some(h2) => CARRIER.scope(h2, work).await,
++        None => work.await,
++    }
++}
++
+ pub fn enabled() -> bool {
++    if let Ok(h2) = CARRIER.try_with(|h2| *h2) {
++        return h2;
++    }
+     match crate::settings::var("WARP_MASQUE_HTTP2") {
+         Ok(v) => {
+             let v = v.trim().to_lowercase();
+@@ -280,6 +300,75 @@
+ 
+ const CONNECT_IP_TRIES: usize = 4;
+ 
++/// How long one connection gets before another starts beside it. On the lines this is for,
++/// about four connections in ten hang from the first packet whatever name they carry, and the
++/// others are through within a second.
++const HEDGE_AFTER: Duration = Duration::from_millis(1_200);
++
++/// Connections started for one tunnel before it gives up.
++const HEDGE_MAX: usize = 8;
++
++/// The server names the connections of one tunnel go by, in turn: the tunnel's own, then the
++/// others of the setting, so a filtered name costs one connection.
++fn hedge_names(own: &str, listed: Vec<String>) -> Vec<String> {
++    let mut names = vec![own.to_string()];
++    if listed.iter().any(|name| name == own) {
++        names.extend(listed.into_iter().filter(|name| name != own));
++    }
++    names
++}
++
++/// `connect_ip` for a tunnel: a connection that hangs is not waited out. Another starts beside
++/// it after `HEDGE_AFTER`, or at once when one fails, and the first the edge accepts is kept.
++async fn connect_ip_hedged(cfg: &H2TunnelConfig, fragment: FragmentConfig) -> Result<ConnectIp> {
++    let names = hedge_names(&cfg.sni, crate::sni::candidates().unwrap_or_default());
++    let configs: Vec<H2TunnelConfig> = (0..HEDGE_MAX)
++        .map(|turn| H2TunnelConfig {
++            sni: names[turn % names.len()].clone(),
++            ..cfg.clone()
++        })
++        .collect();
++    let (turn, connected) = first_of(HEDGE_MAX, HEDGE_AFTER, |turn| {
++        let config = &configs[turn];
++        async move { connect_ip(config, fragment).await }
++    })
++    .await?;
++    if turn > 0 {
++        log::info!("[h2] connection {} of the tunnel got through first", turn + 1);
++    }
++    if names.len() > 1 {
++        crate::sni::adopt(&configs[turn].sni);
++    }
++    Ok(connected)
++}
++
++/// Runs `start(0)`, `start(1)`, … until one succeeds, each `after` the one before it or as soon
++/// as one fails. The rest are dropped. With `max` failures, the last error.
++async fn first_of<T, F: std::future::Future<Output = Result<T>>>(
++    max: usize,
++    after: Duration,
++    start: impl Fn(usize) -> F,
++) -> Result<(usize, T)> {
++    use futures::stream::{FuturesUnordered, StreamExt};
++    let mut running = FuturesUnordered::new();
++    let mut started = 0;
++    loop {
++        if started < max {
++            let (turn, attempt) = (started, start(started));
++            running.push(async move { (turn, attempt.await) });
++            started += 1;
++        }
++        tokio::select! {
++            Some((turn, outcome)) = running.next() => match outcome {
++                Ok(value) => return Ok((turn, value)),
++                Err(e) if started >= max && running.is_empty() => return Err(e),
++                Err(e) => log::debug!("[h2] connection {}: {e}", turn + 1),
++            },
++            _ = tokio::time::sleep(after), if started < max => {}
++        }
++    }
++}
++
+ async fn connect_ip(cfg: &H2TunnelConfig, fragment: FragmentConfig) -> Result<ConnectIp> {
+     let mut tries = 1;
+     loop {
+@@ -456,16 +545,99 @@
+     }
+ }
+ 
++/// How long a tunnel that carried traffic may go without, connecting again and again, before it
++/// is given up and its proxy closes.
++const RESUME_WITHIN: Duration = Duration::from_secs(25);
++
++/// How long one fresh connection of a tunnel gets to bring its first packets.
++const FIRST_DATA_WITHIN: Duration = Duration::from_secs(6);
++
++/// A tunnel in use checks its connection this often, and an idle one at the keepalive interval.
++const ACTIVE_PING: Duration = Duration::from_secs(5);
++const ACTIVE_FOR: Duration = Duration::from_secs(10);
++
++type Outbound = tokio::sync::Mutex<mpsc::Receiver<Vec<u8>>>;
++
++/// What stays while the connection under a tunnel is replaced: the packets' way in and out, so
++/// the apps' own connections go on over the next one.
++struct Flow {
++    outbound: std::sync::Arc<Outbound>,
++    inbound_tx: mpsc::Sender<Vec<u8>>,
++    ctrl_rx: mpsc::Receiver<Control>,
++    addr_tx: Option<mpsc::Sender<AssignedAddr>>,
++    ready_tx: Option<oneshot::Sender<()>>,
++    /// When packets last came in, on any connection; none before the first.
++    alive: Option<Instant>,
++}
++
++/// How one connection of a tunnel ended.
++enum End {
++    /// Asked to; the tunnel ends with it.
++    Asked,
++    /// On its own: reset, stalled or closed by the edge.
++    Broke(WarpError),
++}
++
+ pub async fn run(
+     cfg: H2TunnelConfig,
+     internals: Internals,
+     addr_tx: Option<mpsc::Sender<AssignedAddr>>,
+     ready_tx: Option<oneshot::Sender<()>>,
++    stack: Option<StackHandle>,
+ ) -> Result<()> {
+-    let (outbound_rx, inbound_tx, mut ctrl_rx) = internals.into_parts();
++    on_carrier(Some(true), run_connections(cfg, internals, addr_tx, ready_tx, stack)).await
++}
++
++/// Keeps a tunnel on one connection after another. A long flow is what these networks reset, so
++/// a connection that breaks is replaced under the tunnel instead of ending it.
++async fn run_connections(
++    cfg: H2TunnelConfig,
++    internals: Internals,
++    addr_tx: Option<mpsc::Sender<AssignedAddr>>,
++    ready_tx: Option<oneshot::Sender<()>>,
++    stack: Option<StackHandle>,
++) -> Result<()> {
++    let (outbound_rx, inbound_tx, ctrl_rx) = internals.into_parts();
++    let mut flow = Flow {
++        outbound: std::sync::Arc::new(Outbound::new(outbound_rx)),
++        inbound_tx,
++        ctrl_rx,
++        addr_tx,
++        ready_tx,
++        alive: None,
++    };
++    let began = Instant::now();
++    loop {
++        let broke = match run_connection(&cfg, &mut flow).await {
++            End::Asked => return Ok(()),
++            End::Broke(e) => e,
++        };
++        let refused = matches!(&broke, WarpError::MasqueH2(H2Error::Refused(_)));
++        let quiet_for = flow.alive.unwrap_or(began).elapsed();
++        if cfg.quiet || refused || quiet_for >= RESUME_WITHIN {
++            return Err(broke);
++        }
++        log::info!("[h2] the connection ended ({broke}); taking the tunnel to another");
++        if let Some(stack) = &stack {
++            stack.drop_tcp().await;
++        }
++        tokio::time::sleep(Duration::from_millis(100)).await;
++    }
++}
++
++async fn run_connection(cfg: &H2TunnelConfig, flow: &mut Flow) -> End {
++    match carry(cfg, flow).await {
++        Ok(()) => End::Asked,
++        Err(e) => End::Broke(e),
++    }
++}
++
++/// One connection of a tunnel, from its handshake to its end: Ok when the tunnel was asked to
++/// close, the reason otherwise.
++async fn carry(cfg: &H2TunnelConfig, flow: &mut Flow) -> Result<()> {
+     let quiet = cfg.quiet;
+     let data_check = masque::data_check_enabled();
+-    let mut ready_tx = ready_tx;
++    // Whether this connection has brought packets; the tunnel's proxy opens on the first that did.
+     let mut ready_fired = false;
+     let mut validate_successes: u32 = 0;
+ 
+@@ -487,7 +659,17 @@
+         send_stream,
+         mut ping_pong,
+         _driver,
+-    } = connect_ip(&cfg, frag_cfg).await?;
++    } = tokio::select! {
++        connected = async {
++            if quiet {
++                connect_ip(cfg, frag_cfg).await
++            } else {
++                connect_ip_hedged(cfg, frag_cfg).await
++            }
++        } => connected?,
++        // Closing must not wait for a connection still being made.
++        () = closed(&mut flow.ctrl_rx) => return Ok(()),
++    };
+ 
+     let mut recv_body = response.into_body();
+     let mut capsules = CapsuleParser::new();
+@@ -497,8 +679,9 @@
+     // polled as well, so a busy upload would stall the download alongside it.
+     let (sender_tx, sender_rx) = mpsc::channel::<SenderMsg>(16);
+     let (outcome_tx, mut sender_outcome) = oneshot::channel::<Result<()>>();
++    let outbound = flow.outbound.clone();
+     let sender_task = tokio::spawn(async move {
+-        let _ = outcome_tx.send(pump_outbound(send_stream, outbound_rx, sender_rx).await);
++        let _ = outcome_tx.send(pump_outbound(send_stream, outbound, sender_rx).await);
+     });
+     let _sender_guard = AbortOnDrop(sender_task.abort_handle());
+ 
+@@ -511,14 +694,14 @@
+         {
+             log::debug!("[h2] initial data-plane probe: the send path is gone");
+         }
+-        validate_deadline = Some(Instant::now() + masque::validation_timeout());
++        validate_deadline = Some(Instant::now() + masque::validation_timeout().min(FIRST_DATA_WITHIN));
+         log_or_debug(
+             quiet,
+             "[h2] validating data-plane (end-to-end probe) before exposing socks5".to_string(),
+         );
+     } else if !ready_fired {
+         ready_fired = true;
+-        if let Some(tx) = ready_tx.take() {
++        if let Some(tx) = flow.ready_tx.take() {
+             let _ = tx.send(());
+         }
+     }
+@@ -527,7 +710,8 @@
+     probe_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+ 
+     let keepalive_period = h2_keepalive_interval();
+-    let mut keepalive_interval = tokio::time::interval(keepalive_period);
++    let mut last_ping = Instant::now();
++    let mut keepalive_interval = tokio::time::interval(ACTIVE_PING.min(keepalive_period));
+     keepalive_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+     let mut awaiting_pong = false;
+     let mut pong_deadline: Option<Instant> = None;
+@@ -563,6 +747,11 @@
+             biased;
+ 
+             _ = keepalive_interval.tick(), if ready_fired && !awaiting_pong => {
++                let active = flow.alive.is_some_and(|at| at.elapsed() < ACTIVE_FOR);
++                if !active && last_ping.elapsed() < keepalive_period {
++                    continue;
++                }
++                last_ping = Instant::now();
+                 match ping_pong.send_ping(h2::Ping::opaque()) {
+                     Ok(()) => {
+                         awaiting_pong = true;
+@@ -596,7 +785,7 @@
+ 
+             _ = sleep_until_deadline(pong_deadline) => {}
+ 
+-            ctrl = ctrl_rx.recv() => {
++            ctrl = flow.ctrl_rx.recv() => {
+                 match ctrl {
+                     Some(Control::Close) | None => {
+                         close_sender(&sender_tx, &mut sender_outcome).await;
+@@ -611,6 +800,7 @@
+                 return match outcome {
+                     Ok(Ok(())) => {
+                         log_or_debug(quiet, "[h2] send path closed".to_string());
++                        // The packets' way out closed: the tunnel is being taken down.
+                         Ok(())
+                     }
+                     Ok(Err(e)) => {
+@@ -626,7 +816,15 @@
+                     Some(Ok(chunk)) => {
+                         let _ = recv_body.flow_control().release_capacity(chunk.len());
+                         capsules.push(&chunk);
+-                        let got_data = drain_capsules(&mut capsules, &inbound_tx, &addr_tx);
++                        let got_data = drain_capsules(&mut capsules, &flow.inbound_tx, &flow.addr_tx);
++                        // Anything that arrives shows the connection alive: under a download
++                        // the answer to a ping waits its turn behind the data.
++                        if pong_deadline.is_some() {
++                            pong_deadline = Some(Instant::now() + keepalive_timeout);
++                        }
++                        if got_data {
++                            flow.alive = Some(Instant::now());
++                        }
+                         if got_data && !ready_fired {
+                             validate_successes += 1;
+                             log::debug!(
+@@ -636,7 +834,7 @@
+                             if validate_successes >= masque::DATA_PROBE_REQUIRED_SUCCESSES {
+                                 ready_fired = true;
+                                 validate_deadline = None;
+-                                if let Some(tx) = ready_tx.take() {
++                                if let Some(tx) = flow.ready_tx.take() {
+                                     let _ = tx.send(());
+                                 }
+                                 log_or_debug(quiet, "[h2] tunnel validated (end-to-end data confirmed); exposing socks5".to_string());
+@@ -655,8 +853,7 @@
+                         return Err(WarpError::Masque(format!("h2 body: {e}")));
+                     }
+                     None => {
+-                        log_or_debug(quiet, "[h2] server closed stream".to_string());
+-                        return Ok(());
++                        return Err(WarpError::Masque("the edge closed the stream".into()));
+                     }
+                 }
+             }
+@@ -664,6 +861,11 @@
+     }
+ }
+ 
++/// Returns once the tunnel is asked to close.
++async fn closed(ctrl_rx: &mut mpsc::Receiver<Control>) {
++    while let Some(Control::Migrate) = ctrl_rx.recv().await {}
++}
++
+ /// Ends the request stream and waits briefly for the send task to get the
+ /// closing frame out before the connection is torn down.
+ async fn close_sender(
+@@ -679,9 +881,11 @@
+ /// cannot interleave and a wait for send capacity costs nothing but upload.
+ async fn pump_outbound(
+     mut send: h2::SendStream<Bytes>,
+-    mut outbound_rx: mpsc::Receiver<Vec<u8>>,
++    outbound: std::sync::Arc<Outbound>,
+     mut control_rx: mpsc::Receiver<SenderMsg>,
+ ) -> Result<()> {
++    // Free once the send task of the connection before this one is gone.
++    let mut outbound_rx = outbound.lock().await;
+     let mut batch: Vec<u8> = Vec::with_capacity(H2_SEND_BATCH_BYTES);
+ 
+     loop {
+@@ -810,6 +1014,37 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    #[test]
++    fn a_tunnel_changes_names_only_among_those_it_was_given() {
++        let listed = || vec!["a.com".to_string(), "b.com".to_string()];
++        assert_eq!(hedge_names("b.com", listed()), ["b.com", "a.com"]);
++        assert_eq!(hedge_names("inner.com", listed()), ["inner.com"]);
++    }
++
++    #[tokio::test]
++    async fn a_connection_that_hangs_is_overtaken_by_the_next() {
++        let (turn, value) = first_of(4, Duration::from_millis(40), |turn| async move {
++            if turn == 0 {
++                std::future::pending::<()>().await;
++            }
++            Ok(turn * 10)
++        })
++        .await
++        .expect("the second gets through");
++        assert_eq!((turn, value), (1, 10));
++    }
++
++    #[tokio::test]
++    async fn a_connection_that_fails_is_followed_at_once_and_the_last_error_is_kept() {
++        let began = tokio::time::Instant::now();
++        let outcome: Result<(usize, ())> = first_of(3, HEDGE_AFTER, |turn| async move {
++            Err(WarpError::Masque(format!("no {turn}")))
++        })
++        .await;
++        assert!(outcome.expect_err("none").to_string().contains("no 2"));
++        assert!(began.elapsed() < HEDGE_AFTER);
++    }
+ 
+     #[test]
+     fn only_a_handshake_turned_down_for_its_ech_config_is_made_again() {
+diff -ruN a/warp/src/modes/masque.rs b/warp/src/modes/masque.rs
+--- a/warp/src/modes/masque.rs	2027-01-01 01:05:39
++++ b/warp/src/modes/masque.rs	2027-01-01 01:42:11
+@@ -486,6 +486,7 @@
+             internals,
+             Some(addr_tx),
+             Some(ready_tx),
++            Some(stack.clone()),
+         ))
+     } else {
+         let cfg = quic::TunnelConfig {
+@@ -795,7 +796,7 @@
+         let startup = std::time::Duration::from_secs(10);
+ 
+         for (option, sni) in [
+-            (None, "www.cloudflare.com"),
++            (None, consts::DEFAULT_MASQUE_SNI),
+             (Some(consts::CONNECT_SNI), consts::CONNECT_SNI),
+         ] {
+             match option {
+diff -ruN a/warp/src/netstack.rs b/warp/src/netstack.rs
+--- a/warp/src/netstack.rs	2027-01-01 01:05:39
++++ b/warp/src/netstack.rs	2027-01-01 01:42:11
+@@ -191,6 +191,8 @@
+         v4: Option<(Ipv4Addr, u8)>,
+         v6: Option<(Ipv6Addr, u8)>,
+     },
++    /// End every open TCP connection now.
++    DropTcp,
+ }
+ 
+ pub enum DataIn {
+@@ -372,6 +374,14 @@
+             .await
+             .map_err(|_| WarpError::from(NetstackError::Closed))
+     }
++
++    /// Ends the open TCP connections. The edge gives every tunnel connection another exit
++    /// address, so after a change of connection the far ends no longer know them: left open they
++    /// would hang in silence, and ended the apps open new ones at once. Those still connecting
++    /// stay, and connect over the next tunnel connection.
++    pub async fn drop_tcp(&self) {
++        let _ = self.cmd_tx.send(Cmd::DropTcp).await;
++    }
+ }
+ 
+ struct TcpState {
+@@ -761,6 +771,11 @@
+             let (current_v4, current_v6) = current_addrs(&s.iface);
+             apply_addrs(&mut s.iface, v4.or(current_v4), v6.or(current_v6));
+             log::info!("netstack addresses synchronized from edge capsule");
++        }
++        Cmd::DropTcp => {
++            for conn in s.tcp_conns.values_mut().filter(|conn| conn.established) {
++                conn.aborted = true;
++            }
+         }
+     }
+ }
+diff -ruN a/warp/src/prober.rs b/warp/src/prober.rs
+--- a/warp/src/prober.rs	2027-01-01 01:05:39
++++ b/warp/src/prober.rs	2027-01-01 02:34:59
+@@ -360,8 +360,23 @@
+     "162.159.199.1",
+ ];
+ 
+-const MASQUE_H3_SPARES: usize = 64;
++/// The gateways regular WARP answers HTTP/3 on, and the ports in the order they are tried: UDP 443
++/// and 500 are the first a filter slows down, so they come last.
++pub const MASQUE_H3_GATEWAYS_V4: &[&str] = &[
++    "162.159.198.2",
++    "162.159.199.1",
++    "162.159.198.1",
++    "162.159.199.2",
++];
+ 
++pub const MASQUE_H3_PORTS: &[u16] = &[8095, 1701, 4500, 4443, 8443, 500, 443];
++
++/// Over HTTP/3 the short list goes round this many times, each time under other server names.
++const MASQUE_H3_ROUNDS: usize = 3;
++
++/// The only MASQUE ports the gateways serve over TCP; the others are UDP alone.
++pub const MASQUE_H2_PORTS: &[u16] = &[443, 8443];
++
+ const MASQUE_H3_ENOUGH: usize = 2;
+ 
+ const MASQUE_H3_LAST_LOOK: Duration = Duration::from_secs(1);
+@@ -428,7 +443,9 @@
+ 
+ /// The IPv6 gateway the scan tries first without a team, on every MASQUE port: WARP's own, the
+ /// one of `MASQUE_SEEDS_V6` in `MASQUE_WARP_CIDRS_V6`.
+-pub const MASQUE_GATEWAYS_V6: &[&str] = &["2606:4700:103::1"];
++///
++/// `::2` answers beside it on networks inside Iran whose IPv4 gateways are filtered.
++pub const MASQUE_GATEWAYS_V6: &[&str] = &["2606:4700:103::1", "2606:4700:103::2"];
+ 
+ /// The IPv6 range the scan samples without a team: regular WARP's MASQUE connects on
+ /// 2606:4700:103::/48 and on no other range of `MASQUE_CIDRS_V6`. With a team, the scan tries
+@@ -638,32 +655,35 @@
+     } else {
+         crate::opener::candidates()?
+     };
+-    let guise = |sni: &str, opener: Opener| Guise {
+-        sni: sni.to_string(),
+-        opener,
+-    };
+-    let other_openers = openers[1..].iter().map(|opener| guise(&names[0], *opener));
+-    let mut guises = vec![guise(&names[0], openers[0])];
+-    if names.len() == 1 {
+-        guises.extend(other_openers.clone());
+-    }
+-    for name in &names[1..] {
+-        guises.extend(other_openers.clone());
+-        guises.push(guise(name, openers[0]));
+-    }
+-    Ok(guises)
++    // Every name once, each behind the next opener, then every name again behind the one after:
++    // the first probes out already try many names, so one filtered name costs one probe.
++    Ok((0..openers.len())
++        .flat_map(|round| {
++            let openers = &openers;
++            names.iter().enumerate().map(move |(at, name)| Guise {
++                sni: name.clone(),
++                opener: openers[(at + round) % openers.len()],
++            })
++        })
++        .collect())
+ }
+ 
+-const ALWAYS_THE_LEAD: usize = 8;
+-
++/// The guise of the candidate at `index`: each in turn, shifted by one every full round so a
++/// gateway that comes up again on another port gets another name.
+ fn guise_of(index: usize, turn: usize, count: usize) -> usize {
+-    let (group, place) = (index / 4, index % 4);
+-    if count < 2 || index < ALWAYS_THE_LEAD || place != (group + turn % 4) % 4 {
++    if index == 0 || count < 2 {
+         return 0;
+     }
+-    1 + (group + turn / 4) % (count - 1)
++    (index + index / count + turn) % count
+ }
+ 
++/// The place in the guises' turn of the candidate at `index` of a list that goes round every
++/// `round`: moved on each round, or a gateway would come up under the names it had before.
++fn turn_in_rounds(index: usize, round: usize) -> usize {
++    const STEP: usize = 7;
++    index + index / round.max(1) * STEP
++}
++
+ #[derive(Clone)]
+ pub struct MasqueProbe {
+     pub guises: Arc<[Guise]>,
+@@ -727,13 +747,18 @@
+         }
+     }
+     let team = zero_trust_mode();
+-    let mut candidates = build_candidates(&st, &probe.ports, effective_ip, team);
+-    if !team && !crate::masque_h2::enabled() {
+-        candidates = keep_h3_gateways(candidates);
++    let h2 = crate::masque_h2::enabled();
++    let ports = if team { probe.ports.clone() } else { carrier_ports(&probe.ports, h2) };
++    let mut candidates = if team || h2 {
++        build_candidates(&st, &ports, effective_ip, team)
++    } else {
++        h3_candidates(&ports, effective_ip)
++    };
++    if !team && !h2 {
+         st.target_successes = st.target_successes.min(MASQUE_H3_ENOUGH);
+         st.quiet_after_first = st.quiet_after_first.min(MASQUE_H3_LAST_LOOK);
+     }
+-    let candidates: Vec<(IpAddr, u16)> = leave_out(candidates, avoid)
++    candidates = leave_out(candidates, avoid)
+         .into_iter()
+         .filter(|(ip, port)| !excluded.contains(&SocketAddr::new(*ip, *port)))
+         .collect();
+@@ -752,7 +777,7 @@
+         mode.label(),
+         effective_ip.label(),
+         candidates.len(),
+-        probe.ports,
++        ports,
+         st.concurrency,
+         st.per_probe_timeout,
+         st.overall_deadline,
+@@ -762,6 +787,7 @@
+ 
+     let ironclad = mode == ScanMode::Ironclad;
+     let count = probe.guises.len();
++    let round = if team || h2 { candidates.len() } else { candidates.len().div_ceil(MASQUE_H3_ROUNDS) };
+     let turn = rand::random::<u32>() as usize;
+ 
+     let stream = futures::stream::iter(candidates.into_iter().enumerate().map(
+@@ -770,7 +796,7 @@
+                 probe,
+                 ip,
+                 port,
+-                guise_of(index, turn, count),
++                guise_of(turn_in_rounds(index, round), turn, count),
+                 timeout,
+                 ironclad,
+             )
+@@ -824,7 +850,7 @@
+                     Some(None) => continue,
+                     Some(Some(pr)) => {
+                         log::info!("[+] candidate ok {}:{} rtt={:?}{}", pr.ip, pr.port, pr.rtt, other_guise(guises, &pr));
+-                        if st.early_exit_first && pr.guise == 0 {
++                        if st.early_exit_first {
+                             return vec![pr];
+                         }
+                         answered.push(pr.clone());
+@@ -885,7 +911,7 @@
+ }
+ 
+ fn better(new: &ProbeResult, current: &ProbeResult) -> bool {
+-    (new.guise != 0, new.rtt) < (current.guise != 0, current.rtt)
++    new.rtt < current.rtt
+ }
+ 
+ fn other_guise(guises: &[Guise], result: &ProbeResult) -> String {
+@@ -1004,56 +1030,29 @@
+     }
+ }
+ 
+-fn verified_gateway(ip: &IpAddr) -> bool {
+-    MASQUE_VERIFIED_GATEWAYS
+-        .iter()
+-        .any(|gateway| gateway.parse() == Ok(*ip))
+-}
+-
+-fn keep_h3_gateways(candidates: Vec<(IpAddr, u16)>) -> Vec<(IpAddr, u16)> {
+-    let (verified, others): (Vec<_>, Vec<_>) = candidates
+-        .into_iter()
+-        .partition(|(ip, _)| verified_gateway(ip));
+-    let (ipv6, mut spares): (Vec<_>, Vec<_>) = others.into_iter().partition(|(ip, _)| ip.is_ipv6());
+-    let mut kept = across_ports(verified);
+-    kept.extend(ipv6);
+-    let primary = kept.first().map(|(_, port)| *port);
+-    spares.retain(|(_, port)| Some(*port) == primary);
+-    let mut rng = rand::rng();
+-    while spares.len() > MASQUE_H3_SPARES {
+-        spares.swap_remove(rng.random_range(0..spares.len()));
++/// The wanted ports the carrier can use, in the order they are tried. A list that names none of
++/// them was given by hand and is kept.
++fn carrier_ports(wanted: &[u16], h2: bool) -> Vec<u16> {
++    let served = if h2 { MASQUE_H2_PORTS } else { MASQUE_H3_PORTS };
++    let ports: Vec<u16> = served.iter().copied().filter(|port| wanted.contains(port)).collect();
++    if ports.is_empty() {
++        wanted.to_vec()
++    } else {
++        ports
+     }
+-    kept.extend(spares);
+-    kept
+ }
+ 
+-fn across_ports(candidates: Vec<(IpAddr, u16)>) -> Vec<(IpAddr, u16)> {
+-    let mut gateways: Vec<IpAddr> = Vec::new();
+-    let mut listed: Vec<u16> = Vec::new();
+-    for (ip, port) in &candidates {
+-        if !gateways.contains(ip) {
+-            gateways.push(*ip);
+-        }
+-        if !listed.contains(port) {
+-            listed.push(*port);
+-        }
+-    }
+-    let half = listed.len().div_ceil(2);
+-    let ports: Vec<u16> = (0..half)
+-        .flat_map(|at| [listed.get(at), listed.get(at + half)])
+-        .flatten()
+-        .copied()
++/// What a scan over HTTP/3 tries without a team: every gateway on the first port, then on the
++/// next, and the whole list again for the server names the first round did not get to.
++fn h3_candidates(ports: &[u16], ip: IpScan) -> Vec<(IpAddr, u16)> {
++    let v4 = MASQUE_H3_GATEWAYS_V4.iter().filter(|_| ip.want_v4());
++    let v6 = MASQUE_GATEWAYS_V6.iter().filter(|_| ip.want_v6());
++    let gateways: Vec<IpAddr> = v4.chain(v6).filter_map(|gateway| gateway.parse().ok()).collect();
++    let round: Vec<(IpAddr, u16)> = ports
++        .iter()
++        .flat_map(|&port| gateways.iter().map(move |&gateway| (gateway, port)))
+         .collect();
+-
+-    let mut spread: Vec<(IpAddr, u16)> = Vec::new();
+-    let diagonal =
+-        (0..candidates.len()).map(|at| (gateways[at % gateways.len()], ports[at % ports.len()]));
+-    for candidate in diagonal.chain(candidates.iter().copied()) {
+-        if !spread.contains(&candidate) {
+-            spread.push(candidate);
+-        }
+-    }
+-    spread
++    round.repeat(MASQUE_H3_ROUNDS)
+ }
+ 
+ fn build_candidates(st: &Strategy, ports: &[u16], ip: IpScan, team: bool) -> Vec<(IpAddr, u16)> {
+@@ -1071,6 +1070,17 @@
+                     out.push((address, port));
+                 }
+             }
++            // On a dual scan the IPv6 gateways come right after the first IPv4 ones, not after
++            // the hundreds of others: some networks filter the ranges on IPv4 only.
++            if ip.want_v6() && port == primary {
++                for gateway in MASQUE_GATEWAYS_V6 {
++                    if let Ok(address) = gateway.parse::<IpAddr>() {
++                        if seen.insert((address, port)) {
++                            out.push((address, port));
++                        }
++                    }
++                }
++            }
+         }
+     }
+ 
+@@ -1267,6 +1277,33 @@
+     use super::*;
+ 
+     #[test]
++    fn over_http2_only_the_ports_served_over_tcp_are_tried() {
++        assert_eq!(carrier_ports(MASQUE_PORTS, true), vec![443, 8443]);
++        assert_eq!(carrier_ports(&[443], true), vec![443]);
++        // A port given by hand is kept, whatever is known of it.
++        assert_eq!(carrier_ports(&[9000], true), vec![9000]);
++    }
++
++    #[test]
++    fn over_http3_every_gateway_is_tried_port_by_port_and_again_under_other_names() {
++        let ports = carrier_ports(MASQUE_PORTS, false);
++        assert_eq!(ports, MASQUE_H3_PORTS);
++        let all = h3_candidates(&ports, IpScan::V4);
++        let round = MASQUE_H3_GATEWAYS_V4.len() * MASQUE_H3_PORTS.len();
++        assert_eq!(all.len(), round * MASQUE_H3_ROUNDS);
++        assert!(all[..MASQUE_H3_GATEWAYS_V4.len()].iter().all(|(_, port)| *port == 8095));
++        let names = crate::sni::POOL.len();
++        for at in 0..round {
++            assert_eq!(all[at], all[at + round]);
++            let name = |index| guise_of(turn_in_rounds(index, round), 5, names);
++            assert_ne!(name(at), name(at + round), "{at}");
++            assert_ne!(name(at), name(at + 2 * round), "{at}");
++            assert_ne!(name(at + round), name(at + 2 * round), "{at}");
++        }
++        assert!(h3_candidates(&ports, IpScan::V6).iter().all(|(ip, _)| ip.is_ipv6()));
++    }
++
++    #[test]
+     fn a_gateway_left_out_is_probed_on_no_port() {
+         let left: IpAddr = "162.159.198.1".parse().unwrap();
+         let other: IpAddr = "162.159.198.2".parse().unwrap();
+@@ -1374,10 +1411,11 @@
+ 
+     #[test]
+     fn without_a_team_the_ipv6_scan_tries_warps_range_alone() {
+-        // 2606:4700:103::1 first and on every port, then addresses of 2606:4700:103::/48 alone,
++        // 2606:4700:103::1 and ::2 on every port, then addresses of 2606:4700:103::/48 alone,
+         // on the first port.
+         let (first, _) = MASQUE_PORTS.split_first().expect("a port");
+         let gateway: IpAddr = "2606:4700:103::1".parse().expect("an address");
++        let second: IpAddr = "2606:4700:103::2".parse().expect("an address");
+         let st = ScanMode::Thorough.strategy();
+         let v6 = build_candidates(&st, MASQUE_PORTS, IpScan::V6, false);
+         assert_eq!(v6.first(), Some(&(gateway, *first)));
+@@ -1393,7 +1431,7 @@
+                 matches!(ip, IpAddr::V6(a) if a.segments()[..3] == [0x2606, 0x4700, 0x103]),
+                 "{ip}"
+             );
+-            assert!(*ip == gateway || port == first, "{ip}:{port}");
++            assert!([gateway, second].contains(ip) || port == first, "{ip}:{port}");
+         }
+     }
+ 
+@@ -1672,6 +1710,36 @@
+             }
+         }
+         println!();
++    }
++
++    #[test]
++    fn the_first_probes_of_a_scan_each_try_another_name() {
++        let count = 29;
++        for turn in [0usize, 7, 1_000_003] {
++            assert_eq!(guise_of(0, turn, count), 0);
++            let first: HashSet<usize> = (1..count).map(|index| guise_of(index, turn, count)).collect();
++            assert_eq!(first.len(), count - 1);
++            assert_ne!(guise_of(1, turn, count), guise_of(1 + count, turn, count));
++        }
++        assert_eq!(guise_of(5, 3, 1), 0);
++    }
++
++    #[test]
++    fn a_dual_scan_tries_the_ipv6_gateways_among_its_first_probes() {
++        let found = build_candidates(&ScanMode::Smart.strategy(), MASQUE_PORTS, IpScan::Both, false);
++        for gateway in MASQUE_GATEWAYS_V6 {
++            let wanted = (gateway.parse::<IpAddr>().expect("an address"), 443);
++            assert!(found[..8].contains(&wanted), "{gateway}");
++        }
++    }
++
++    #[tokio::test]
++    async fn two_scans_side_by_side_each_keep_their_carrier() {
++        let on = |h2| crate::masque_h2::on_carrier(Some(h2), async {
++            tokio::task::yield_now().await;
++            crate::masque_h2::enabled()
++        });
++        assert_eq!(tokio::join!(on(true), on(false)), (true, false));
+     }
+ 
+     #[test]
+diff -ruN a/warp/src/quic.rs b/warp/src/quic.rs
+--- a/warp/src/quic.rs	2027-01-01 01:05:39
++++ b/warp/src/quic.rs	2027-01-01 01:42:11
+@@ -1170,9 +1170,9 @@
+     #[test]
+     fn the_masque_sni_is_a_domain_name_or_the_default() {
+         for (given, sent) in [
+-            // None given: www.cloudflare.com.
+-            ("", "www.cloudflare.com"),
+-            ("  ", "www.cloudflare.com"),
++            // None given: the default.
++            ("", consts::DEFAULT_MASQUE_SNI),
++            ("  ", consts::DEFAULT_MASQUE_SNI),
+             // The name the WARP client sends.
+             (consts::CONNECT_SNI, consts::CONNECT_SNI),
+             (" front.example.test ", "front.example.test"),
+@@ -1209,7 +1209,7 @@
+     #[tokio::test]
+     async fn the_masque_sni_is_that_of_its_variable() {
+         let _options = tls::hold_options().await;
+-        assert_eq!(masque_sni().ok().as_deref(), Some("www.cloudflare.com"));
++        assert_eq!(masque_sni().ok().as_deref(), Some(consts::DEFAULT_MASQUE_SNI));
+         crate::settings::set("WARP_MASQUE_SNI", consts::CONNECT_SNI);
+         assert_eq!(masque_sni().ok().as_deref(), Some(consts::CONNECT_SNI));
+         crate::settings::set("WARP_MASQUE_SNI", "1.1.1.1");
+diff -ruN a/warp/src/sni.rs b/warp/src/sni.rs
+--- a/warp/src/sni.rs	2027-01-01 01:05:39
++++ b/warp/src/sni.rs	2027-01-01 01:42:11
+@@ -3,15 +3,39 @@
+ use crate::consts;
+ use crate::error::{WarpError, Result};
+ 
++/// The names of `auto`. Each completed a MASQUE handshake over HTTP/2 from inside Iran on
++/// 2027-01-01; speed.cloudflare.com, once here, is filtered there and was left out. The last
++/// few are refused by some of Cloudflare's servers, which costs a probe a third of a second.
+ pub const POOL: &[&str] = &[
+     consts::DEFAULT_MASQUE_SNI,
++    "www.chess.com",
++    "www.cloudflare.com",
++    "openai.com",
++    "npmjs.com",
++    "hcaptcha.com",
++    "sourceforge.net",
++    "tandfonline.com",
++    "qaraati.ir",
++    "github.com",
++    "www.chatgpt.com",
++    "chess.com",
++    "researchgate.net",
++    "sciencedirect.com",
++    "elsevier.com",
++    "speedtest.org",
+     "cdnjs.cloudflare.com",
++    "grok.com",
++    "iranva.ir",
+     "imagedelivery.net",
++    "scopus.com",
++    "hyundai.com",
+     "static.cloudflareinsights.com",
+     "developers.cloudflare.com",
+-    "blog.cloudflare.com",
+-    "speed.cloudflare.com",
+     "dash.cloudflare.com",
++    "tgju.org",
++    "yahoo.com",
++    "speedtest.net",
++    "verizon.com",
+ ];
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+@@ -72,8 +96,16 @@
+     names
+ }
+ 
+-static ADOPTED: Mutex<Option<String>> = Mutex::new(None);
++/// The name that answered last, for HTTP/3 and for HTTP/2: a filter closes a name on one of them
++/// and leaves it open on the other.
++static ADOPTED: [Mutex<Option<String>>; 2] = [Mutex::new(None), Mutex::new(None)];
+ 
++fn adopted() -> std::sync::MutexGuard<'static, Option<String>> {
++    ADOPTED[usize::from(crate::masque_h2::enabled())]
++        .lock()
++        .unwrap_or_else(PoisonError::into_inner)
++}
++
+ fn offset() -> usize {
+     static OFFSET: OnceLock<usize> = OnceLock::new();
+     *OFFSET.get_or_init(|| rand::random::<u32>() as usize)
+@@ -81,10 +113,7 @@
+ 
+ pub fn candidates() -> Result<Vec<String>> {
+     let setting = setting()?;
+-    let adopted = ADOPTED
+-        .lock()
+-        .unwrap_or_else(PoisonError::into_inner)
+-        .clone();
++    let adopted = adopted().clone();
+     Ok(order(&setting, adopted.as_deref(), offset()))
+ }
+ 
+@@ -97,9 +126,32 @@
+     if name.is_empty() {
+         return;
+     }
+-    *ADOPTED.lock().unwrap_or_else(PoisonError::into_inner) = Some(name.to_string());
++    *adopted() = Some(name.to_string());
+ }
+ 
+ pub(crate) fn forget() {
+-    *ADOPTED.lock().unwrap_or_else(PoisonError::into_inner) = None;
++    *adopted() = None;
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_name_that_answered_on_one_carrier_is_not_taken_for_the_other() {
++        let names = ["a.com".to_string(), "b.com".to_string()];
++        let setting = Setting::Names(names.to_vec());
++        assert_eq!(order(&setting, Some("b.com"), 0)[0], "b.com");
++        assert_eq!(order(&setting, None, 0)[0], "a.com");
++        assert!(!std::ptr::eq(&ADOPTED[0], &ADOPTED[1]));
++    }
++
++    #[test]
++    fn every_name_of_the_pool_is_a_usable_server_name_and_listed_once() {
++        for name in POOL {
++            assert_eq!(crate::quic::masque_sni_of(name).ok().as_deref(), Some(*name));
++            assert_eq!(POOL.iter().filter(|other| *other == name).count(), 1, "{name}");
++        }
++        assert!(!POOL.contains(&"speed.cloudflare.com"));
++    }
+ }
+diff -ruN a/warp/src/tunnelping.rs b/warp/src/tunnelping.rs
+--- a/warp/src/tunnelping.rs	2027-01-01 01:05:39
++++ b/warp/src/tunnelping.rs	2027-01-01 01:42:11
+@@ -157,6 +157,7 @@
+                 internals,
+                 None,
+                 Some(ready_tx),
++                None,
+             )))
+         } else {
+             let cfg = quic::TunnelConfig {

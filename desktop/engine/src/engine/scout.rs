@@ -35,7 +35,7 @@ const TRIAL_WINDOW: Duration = Duration::from_millis(2_500);
 const TRIAL_UP_BYTES: usize = 384 * 1024;
 
 impl Engine {
-    pub(super) async fn scout(self: Arc<Self>, session: Settings, current: Endpoint, inner: u16) {
+    pub(super) async fn scout(self: Arc<Self>, session: Settings, current: Endpoint, inner: u16, spare: bool) {
         tokio::time::sleep(FIRST_ROUND).await;
         let mut tried: HashSet<(Protocol, SocketAddr)> = HashSet::from([(session.protocol, current.socket())]);
         for round in 0..ROUNDS {
@@ -45,19 +45,20 @@ impl Engine {
                     return;
                 }
                 let settings = session.with_protocol(protocol);
-                // MASQUE reads HTTP/2 or HTTP/3 when a scan or tunnel starts;
-                // the person's tunnel has already read it.
+                // Not beside a search for a better way: both use the identity
+                // the session does not.
+                let _trial = self.trials.lock().await;
                 self.core.apply_environment(&settings);
-                self.trial(&settings, inner, &mut tried, fresh).await;
+                self.trial(&settings, inner, &mut tried, fresh, spare).await;
                 self.core.apply_environment(&session);
             }
             tokio::time::sleep(ROUND_EVERY).await;
         }
     }
 
-    async fn trial(&self, settings: &Settings, inner: u16, tried: &mut HashSet<(Protocol, SocketAddr)>, fresh: bool) {
+    async fn trial(&self, settings: &Settings, inner: u16, tried: &mut HashSet<(Protocol, SocketAddr)>, fresh: bool, spare: bool) {
         let protocol = settings.protocol;
-        let Ok(identity) = self.core.probe_identity(protocol).await else { return };
+        let Ok(identity) = self.core.identity_of(protocol, spare).await else { return };
         let skip: HashSet<SocketAddr> = tried
             .iter()
             .filter(|(p, _)| *p == protocol)
@@ -104,7 +105,7 @@ impl Engine {
         board::report(protocol, settings.ip_version, tested, Some(inner)).await;
         if m.kbps >= SLOW_KBPS {
             log::info!(target: "freeport", "[+] scout: {} {} added to the pool ({} KB/s)", protocol.name(), edge.socket(), m.kbps);
-            self.cache.remember(protocol, settings.ip_version, tested.endpoint());
+            self.cache.remember(protocol, settings.ip_version, tested.endpoint(), self.core.name(protocol).await);
         }
     }
 

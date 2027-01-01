@@ -145,18 +145,19 @@ class PrefsEndpointCache(
         /** Long enough to cover a day of reconnects, short enough to rescan daily. */
         const val DEFAULT_TTL_MS = 6 * 60 * 60 * 1000L
 
-        /** `ip|port|rtt|savedAt` — the ip may be IPv6, so no colons as separators. */
+        /** `ip|port|rtt|savedAt`, then the server name if there is one. The ip may be IPv6, so no colons as separators. */
         internal fun encode(endpoint: Endpoint, savedAt: Long): String =
-            listOf(endpoint.ip, endpoint.port, endpoint.rttMs, savedAt).joinToString("|")
+            (listOf(endpoint.ip, endpoint.port, endpoint.rttMs, savedAt) + listOf(endpoint.name).filter { it.isNotEmpty() })
+                .joinToString("|")
 
         private fun decode(raw: String): Entry? {
             val parts = raw.split('|')
-            if (parts.size != 4) return null
+            if (parts.size !in 4..5) return null
             val port = parts[1].toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
             val rtt = parts[2].toLongOrNull() ?: return null
             val savedAt = parts[3].toLongOrNull() ?: return null
             if (parts[0].isBlank()) return null
-            return Entry(Endpoint(parts[0], port, rtt), savedAt)
+            return Entry(Endpoint(parts[0], port, rtt, parts.getOrElse(4) { "" }), savedAt)
         }
 
         /** One slot per protocol and address family: a v4 edge is no use to a v6 scan. */

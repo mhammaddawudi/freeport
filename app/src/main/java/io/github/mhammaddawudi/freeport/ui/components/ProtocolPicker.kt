@@ -76,6 +76,7 @@ private val Protocol.traitRes: Int?
         Protocol.Configs, Protocol.Mine -> R.string.protocol_trait_configs
         Protocol.Psiphon -> R.string.protocol_trait_psiphon
         Protocol.Tor -> R.string.protocol_trait_tor
+        Protocol.Dns -> R.string.protocol_trait_dns
     }
 
 private val Protocol.glyph: GlyphKind
@@ -88,6 +89,7 @@ private val Protocol.glyph: GlyphKind
         Protocol.Configs, Protocol.Mine -> GlyphKind.V2Ray
         Protocol.Psiphon -> GlyphKind.LetterP
         Protocol.Tor -> GlyphKind.Onion
+        Protocol.Dns -> GlyphKind.Globe
     }
 
 @Composable

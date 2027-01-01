@@ -33,6 +33,8 @@ internal object CorePayloads {
             .put("profile", settings.effectiveNoize.wire)
             .put("ech", settings.fetchEch && !settings.protocol.isTcp)
 
+        carrier(settings)?.let { payload.put("http2", it) }
+
         // A pinned peer means the user does not want a scan at all; the core
         // takes the port list as the only candidate set, so narrow it to one.
         val pinned = parsePeer(settings.pinnedPeer)
@@ -42,6 +44,10 @@ internal object CorePayloads {
         if (excluded.isNotEmpty()) payload.put("excluded", JSONArray(excluded.toList()))
         return payload.toString()
     }
+
+    /** HTTP/2 or HTTP/3 for one MASQUE job, so both can run beside each other; null for the rest. */
+    private fun carrier(settings: WarpSettings): Boolean? =
+        settings.protocol.isTcp.takeIf { settings.protocol == Protocol.MasqueH2 || settings.protocol == Protocol.MasqueH3 }
 
     /**
      * Plain WireGuard without the region-unlock relay can take the device's
@@ -59,6 +65,9 @@ internal object CorePayloads {
             .put("keepalive", settings.keepaliveSeconds)
             .put("ech", settings.fetchEch && !settings.protocol.isTcp)
             .put("packet", packetMode(settings))
+
+        carrier(settings)?.let { payload.put("http2", it) }
+        if (endpoint.name.isNotEmpty()) payload.put("name", endpoint.name)
 
         if (settings.httpProxyEnabled) {
             payload.put("http", "127.0.0.1:${settings.httpProxyPort}")

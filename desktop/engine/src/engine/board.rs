@@ -221,6 +221,11 @@ pub async fn measure(socks: u16, bytes: usize, window: Duration, up_bytes: usize
     Ok(Measured { kbps, up, first_byte_ms })
 }
 
+/// The upload alone, in KB/s.
+pub async fn measure_up(socks: u16, bytes: usize) -> Result<u64> {
+    upload(&client(Some(socks), Duration::from_secs(8))?, bytes).await
+}
+
 /// Timed until the far end answers, so local buffers do not flatter it.
 async fn upload(client: &reqwest::Client, bytes: usize) -> Result<u64> {
     let started = Instant::now();

@@ -125,13 +125,26 @@ enum class Protocol(
         coreArguments = emptyList(),
         defaultPort = 0,
         defaultNoize = "",
+    ),
+
+    /**
+     * A tunnel inside DNS questions, for when the internet is cut and only
+     * DNS still gets out. Slow. Chosen on the DNS tab, not in the protocol list.
+     */
+    Dns(
+        id = "dns",
+        displayName = "DNS",
+        transport = "dns",
+        coreArguments = emptyList(),
+        defaultPort = 0,
+        defaultNoize = "",
     );
 
     /** A whole tunnel of its own, outside Cloudflare, with no edge to scan or tune. */
-    val isDirect: Boolean get() = this == Psiphon || this == Tor || this == Configs || this == Mine
+    val isDirect: Boolean get() = this == Psiphon || this == Tor || this == Configs || this == Mine || this == Dns
 
-    /** One of the V2Ray tab's: the user's own configs or the public pool, never Home's. */
-    val isV2Ray: Boolean get() = this == Configs || this == Mine
+    /** Started from a tab of its own (V2Ray or DNS), never Home's. */
+    val hasOwnTab: Boolean get() = this == Configs || this == Mine || this == Dns
 
     /** True when the transport rides TCP, which is what the fragment options need. */
     val isTcp: Boolean get() = this == MasqueH2
@@ -141,7 +154,7 @@ enum class Protocol(
         get() = when (this) {
             Auto, MasqueH3, MasqueH2 -> NoizeProfile.masqueProfiles
             WireGuard, Gool -> NoizeProfile.wireguardProfiles
-            Psiphon, Tor, Configs, Mine -> emptyList()
+            Psiphon, Tor, Configs, Mine, Dns -> emptyList()
         }
 
     /** Plain WireGuard: slow to reach full speed, then the fastest. Automatic gives it time. */
@@ -261,14 +274,14 @@ enum class AppLanguage(
     }
 }
 
-/** Day, night, or whatever the phone is set to. Dark is the default: it is the app's own look. */
+/** Day, night, or whatever the phone is set to. The phone's own setting is the default. */
 enum class ThemeMode(val wire: String, @StringRes val labelRes: Int) {
+    System("system", R.string.theme_system),
     Dark("dark", R.string.theme_dark),
-    Light("light", R.string.theme_light),
-    System("system", R.string.theme_system);
+    Light("light", R.string.theme_light);
 
     companion object {
-        fun fromWire(wire: String?): ThemeMode = entries.firstOrNull { it.wire == wire } ?: Dark
+        fun fromWire(wire: String?): ThemeMode = entries.firstOrNull { it.wire == wire } ?: System
     }
 }
 

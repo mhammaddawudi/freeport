@@ -1,0 +1,6 @@
+# Public DNS tunnel servers (Soar), one per line: domain, public key, name.
+# The apps carry this file and fetch the newest copy whenever they are connected.
+# Published for everyone by WhiteDNS (t.me/WhiteDNS), who switch them on when the internet is cut.
+itbhjizvguh2zhbij3fi5i.soar.whitedns.download GWZkcRUQ+Pxj2q2utJfYDWg0GgNGp2nkU2cyPO2JMT0= WhiteDNS Public
+3sapem57ijeeg7gtf3shz2.soar.whitedns.download uUWk9N2syWTmlQAO8ylkviii1IQGF9IkBZlQRbFl63M= WhiteDNS Public 2
+dg6kz54vqhkpz5uxc25c4w.soar.whitedns.download 6l/rjXQfzXbyb5Sde9cNKlmQxW8GYzYVgjy3BkNcVO0= WhiteDNS Emergency Config

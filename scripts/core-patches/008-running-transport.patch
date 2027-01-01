@@ -1,0 +1,22 @@
+--- a/warp/src/tor.rs	2027-01-01 04:25:24
++++ b/warp/src/tor.rs	2027-01-01 04:25:24
+@@ -447,10 +447,15 @@
+                 }
+ 
+                 let mut entry = arti_client::config::pt::TransportConfigBuilder::default();
+-                entry
+-                    .protocols(named)
+-                    .path(CfgPath::new(transport.path.to_string_lossy().to_string()))
+-                    .run_on_startup(true);
++                entry.protocols(named);
++                // An address in place of a program: a transport that already runs, for where no program
++                // can be started, as on iOS.
++                match transport.path.to_string_lossy().parse::<SocketAddr>() {
++                    Ok(running) => entry.proxy_addr(running),
++                    Err(_) => entry
++                        .path(CfgPath::new(transport.path.to_string_lossy().to_string()))
++                        .run_on_startup(true),
++                };
+                 builder.bridges().transports().push(entry);
+             }
+         }

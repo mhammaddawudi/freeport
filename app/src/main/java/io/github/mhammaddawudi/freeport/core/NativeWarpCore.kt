@@ -1,9 +1,12 @@
 package io.github.mhammaddawudi.freeport.core
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
@@ -102,7 +105,7 @@ class NativeWarpCore : WarpCore {
                 }
                 if (others.isNotEmpty()) onRunnersUp(others)
             }
-            endpointOf(reply.getJSONObject("endpoint"))
+            endpointOf(reply.getJSONObject("endpoint")).copy(name = reply.optString("name").takeUnless { it == "null" }.orEmpty())
         }
 
     private fun endpointOf(json: JSONObject): Endpoint = Endpoint(
@@ -158,7 +161,13 @@ class NativeWarpCore : WarpCore {
             // anything yet gives a tunnel that reports success and carries
             // nothing.
             val remaining = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1).toInt()
-            if (SocksProbe.carries(settings.socksPort, timeoutMs = minOf(SocksProbe.TIMEOUT_MS, remaining))) return@io null
+            // On a scope of its own: the read does not end with this
+            // coroutine, and a tunnel given up on must make way at once.
+            val probe = CoroutineScope(Dispatchers.IO).async {
+                SocksProbe.carries(settings.socksPort, timeoutMs = minOf(SocksProbe.TIMEOUT_MS, remaining))
+            }
+            while (probe.isActive && pollJob(job) !is JobState.Done) withTimeoutOrNull(PROBE_LOOK_MS) { probe.join() }
+            if (probe.isCompleted && probe.await()) return@io null
             // Short: every poll here is time the person spends watching the
             // button, and a refused loopback connect costs next to nothing.
             delay(250)
@@ -179,7 +188,7 @@ class NativeWarpCore : WarpCore {
     }
 
     // Real data from outside Cloudflare, not just a granted CONNECT to it.
-    override suspend fun carries(port: Int): Boolean = io { SocksProbe.reaches(port) }
+    override suspend fun carries(port: Int): Boolean = SocksProbe.healthy(port)
 
     override suspend fun stopTunnel(job: JobHandle) {
         io {
@@ -288,6 +297,9 @@ class NativeWarpCore : WarpCore {
     companion object {
         /** How the core says the ECH key could not be had (`tls::NO_ECH_KEY`). */
         internal const val NO_ECH_KEY = "there is no ECH key to offer"
+
+        /** How often a job is looked at while its proxy is being asked. */
+        private const val PROBE_LOOK_MS = 500L
 
         /** How long a network that hid the ECH key goes without asking again. */
         private const val ECH_RETRY_MS = 10 * 60_000L

@@ -231,7 +231,7 @@ impl Pool {
         healthy.sort_by_key(|h| h.delay_ms);
         let rest = healthy.split_off(depth.speed_tested.min(healthy.len()));
         // The download decides: a quick answer often hides a line too thin for video.
-        let mut measured = tester::measure(healthy, depth.window).await;
+        let mut measured = tester::measure(healthy, depth.window, true).await;
         measured.extend(rest);
         measured.sort_by(|a, b| b.kbps.cmp(&a.kbps).then(a.delay_ms.cmp(&b.delay_ms)));
         let at = now();

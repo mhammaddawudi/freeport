@@ -60,6 +60,7 @@ import io.github.mhammaddawudi.freeport.ui.components.Glyph
 import io.github.mhammaddawudi.freeport.ui.components.GlyphKind
 import io.github.mhammaddawudi.freeport.ui.components.ProtocolActivity
 import io.github.mhammaddawudi.freeport.ui.components.ProtocolPicker
+import io.github.mhammaddawudi.freeport.ui.components.PublicConfigsCard
 import io.github.mhammaddawudi.freeport.ui.components.RegionCard
 import io.github.mhammaddawudi.freeport.ui.components.TrafficPanel
 import androidx.compose.animation.AnimatedVisibility
@@ -99,6 +100,7 @@ fun HomeScreen(
     onOpenProtocols: () -> Unit,
     onRegionUnlock: (Boolean) -> Unit,
     onSelectExitCountry: (String) -> Unit,
+    onOpenPublicConfigs: () -> Unit,
     contentPadding: PaddingValues,
 ) {
     val tone = Tones.of(state)
@@ -117,6 +119,7 @@ fun HomeScreen(
         SessionLine(state, tone)
 
         Spacer(Modifier.height(18.dp))
+        PublicConfigsCard(state, onOpen = onOpenPublicConfigs)
         RegionCard(
             state = state,
             regionUnlock = settings.regionUnlock,

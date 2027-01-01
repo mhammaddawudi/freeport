@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import io.github.mhammaddawudi.freeport.WarpApp
 import io.github.mhammaddawudi.freeport.R
@@ -39,6 +40,8 @@ import io.github.mhammaddawudi.freeport.data.WarpSettings
 import io.github.mhammaddawudi.freeport.data.AppLanguage
 import io.github.mhammaddawudi.freeport.data.NoizeProfile
 import io.github.mhammaddawudi.freeport.data.Protocol
+import io.github.mhammaddawudi.freeport.core.dns.DnsScan
+import io.github.mhammaddawudi.freeport.core.dns.DnsState
 import io.github.mhammaddawudi.freeport.core.subs.SubsState
 import io.github.mhammaddawudi.freeport.core.subs.Subscriptions
 import io.github.mhammaddawudi.freeport.vpn.WarpVpnService
@@ -105,6 +108,11 @@ class WarpViewModel(application: Application) : AndroidViewModel(application) {
 
     private val updates = UpdateChecker(application)
     private val downloader = UpdateDownloader(application)
+    /** Whether the V2Ray tab was ever opened; its mark on the tab bar goes once it was. */
+    var configsSeen: Boolean
+        get() = updatePrefs.getBoolean(CONFIGS_SEEN, false)
+        set(value) = updatePrefs.edit().putBoolean(CONFIGS_SEEN, value).apply()
+
     private val updatePrefs = application.getSharedPreferences("warp.updates", android.content.Context.MODE_PRIVATE)
     private val _update = MutableStateFlow<UpdateUi>(UpdateUi.Hidden)
     val update: StateFlow<UpdateUi> = _update.asStateFlow()
@@ -267,12 +275,12 @@ class WarpViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnect() = WarpVpnService.disconnect(getApplication<Application>())
 
     /**
-     * Home's protocol list. While the V2Ray tab holds the connection only
+     * Home's protocol list. While another tab holds the connection only
      * Home's choice is stored, so its session is not disturbed.
      */
     fun selectProtocol(protocol: Protocol) {
         val before = settings.value
-        val homeOwns = !before.protocol.isV2Ray
+        val homeOwns = !before.protocol.hasOwnTab
         if (before.homeProtocol == protocol && (!homeOwns || before.protocol == protocol)) return
         warp.settings.update { current ->
             val chosen = current.copy(homeProtocol = protocol)
@@ -370,6 +378,46 @@ class WarpViewModel(application: Application) : AndroidViewModel(application) {
         if (settings.value.protocol == Protocol.Mine) reconnectIfEngaged()
     }
 
+    val dnsServers: StateFlow<DnsState> = warp.dnsServers.state
+
+    /** Adds the servers found in [text], and says what came of it. */
+    fun addDnsServers(text: String) {
+        val added = warp.dnsServers.add(text)
+        val app = getApplication<Application>()
+        _messages.tryEmit(if (added > 0) app.getString(R.string.dns_added, added) else app.getString(R.string.dns_nothing_added))
+        if (added > 0 && settings.value.protocol == Protocol.Dns) reconnectIfEngaged()
+    }
+
+    private val _dnsScan = MutableStateFlow<DnsScan?>(null)
+    /** The running scan of the resolvers, or the last one's result; null before the first. */
+    val dnsScan: StateFlow<DnsScan?> = _dnsScan.asStateFlow()
+    private var dnsScanJob: Job? = null
+
+    /** Starts looking for resolvers that carry the tunnel here, or stops when it already runs. */
+    fun toggleDnsScan() {
+        if (dnsScanJob?.isActive == true) {
+            dnsScanJob?.cancel()
+            _dnsScan.value = null
+            return
+        }
+        val tunnel = warp.dnsTunnel ?: return
+        _dnsScan.value = DnsScan(0, 0, 0)
+        dnsScanJob = viewModelScope.launch {
+            val found = tunnel.scan { step -> if (isActive) _dnsScan.value = step }
+            _dnsScan.value = found?.let { DnsScan(1, 1, it, running = false) }
+            if (found == null) _messages.tryEmit(getApplication<Application>().getString(R.string.dns_scan_failed))
+        }
+    }
+
+    fun removeDnsServer(id: String) = warp.dnsServers.remove(id)
+
+    /** Chooses the server the DNS tab connects to, null for the first that answers; a running session moves to it. */
+    fun selectDnsServer(id: String?) {
+        if (dnsServers.value.selected == id) return
+        warp.dnsServers.select(id)
+        if (settings.value.protocol == Protocol.Dns) reconnectIfEngaged()
+    }
+
     /** Turns the foreign exit on or off; a live session picks it up at once. */
     fun setRegionUnlock(enabled: Boolean) {
         if (settings.value.regionUnlock == enabled) return
@@ -416,6 +464,7 @@ class WarpViewModel(application: Application) : AndroidViewModel(application) {
         /** Lets tun2socks finish coming up before the first ping goes through it. */
         const val PING_SETTLE_MS = 1_200L
         const val PING_EVERY_MS = 15_000L
+        const val CONFIGS_SEEN = "configs.seen"
         const val UPDATE_FIRST_CHECK_MS = 3_000L
         const val SNOOZE_MS = 24 * 60 * 60 * 1000L
         const val KEY_SNOOZED_VERSION = "snoozed_version"

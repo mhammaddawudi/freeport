@@ -4,8 +4,9 @@ import io.github.mhammaddawudi.freeport.data.WarpSettings
 import io.github.mhammaddawudi.freeport.data.Protocol
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 
@@ -20,7 +21,7 @@ import java.net.ServerSocket
  * every operator keeps getting fresh measurements from the people using it.
  * The core's sockets belong to this app, which is outside its own VPN, so the trial goes straight over the real line
  * and its speed is the real one, not a figure seen through the running
- * tunnel. It uses its own probe identity, so the person's session is never
+ * tunnel. It uses the identity the session does not, so the person's session is never
  * touched, and only runs once their traffic has been quiet for a while: a
  * pause between two reels is not quiet, and a trial there would take the line
  * from the next one. Scanning the line for new edges, a burst of hundreds of
@@ -31,11 +32,8 @@ class BackgroundScout(
     private val core: WarpCore,
     private val board: EdgeBoard,
     private val meter: TrafficMeter?,
-    private val probeDir: File,
     private val log: CoreLog = CoreLog,
 ) {
-
-    private val identities = HashMap<String, Identity>()
 
     /**
      * Runs a few rounds for the life of the session; cancelled with it.
@@ -48,6 +46,9 @@ class BackgroundScout(
         session: WarpSettings,
         current: Endpoint,
         network: String,
+        /** Held through each trial: nothing else may use the second identity meanwhile. */
+        lock: Mutex,
+        identityOf: suspend (WarpSettings) -> Identity?,
         avoid: () -> Set<String>,
         pool: (WarpSettings) -> List<PooledEdge>,
         onMeasured: (WarpSettings, SharedEdge) -> Unit,
@@ -67,7 +68,10 @@ class BackgroundScout(
                     // MASQUE reads HTTP/2 or HTTP/3 from the environment when a
                     // tunnel or scan starts; the person's tunnel already read it.
                     if (protocol.transport == "masque") core.applyEnvironment(settings)
-                    test(settings, session, network, tried, avoid(), fresh, pool(settings), onMeasured, onFound)
+                    lock.withLock {
+                        val identity = identityOf(settings) ?: return@withLock
+                        test(identity, settings, session, network, tried, avoid(), fresh, pool(settings), onMeasured, onFound)
+                    }
                 } finally {
                     withContext(NonCancellable) {
                         if (protocol.transport == "masque") core.applyEnvironment(session)
@@ -79,6 +83,7 @@ class BackgroundScout(
     }
 
     private suspend fun test(
+        identity: Identity,
         settings: WarpSettings,
         session: WarpSettings,
         network: String,
@@ -90,7 +95,6 @@ class BackgroundScout(
         onFound: (WarpSettings, List<Endpoint>) -> Unit,
     ) {
         val protocol = settings.protocol
-        val identity = probeIdentity(settings) ?: return
         val skip = tried.filter { it.startsWith("${protocol.id}/") }.map { it.substringAfter('/') }.toSet() + avoid
         val candidate = nextCandidate(identity, settings, session, network, skip, fresh, pooled) {
             onFound(settings, it)
@@ -185,24 +189,6 @@ class BackgroundScout(
             }
         }
         return false
-    }
-
-    /**
-     * A second identity, kept beside the main one. Two sessions on one
-     * identity would fight over the same address at Cloudflare and could
-     * drop the person's tunnel.
-     */
-    private suspend fun probeIdentity(settings: WarpSettings): Identity? {
-        val transport = settings.protocol.transport
-        identities[transport]?.let { return it }
-        probeDir.mkdirs()
-        return when (val opened = core.openIdentity(File(probeDir, "warp.toml").absolutePath, transport)) {
-            is CoreResult.Ok -> opened.value.also { identities[transport] = it }
-            is CoreResult.Err -> {
-                log.warn("[-] scout: no probe identity (${opened.message}), skipping background checks")
-                null
-            }
-        }
     }
 
     private fun freePort(start: Int): Int {

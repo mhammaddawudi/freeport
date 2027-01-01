@@ -266,4 +266,35 @@
     <string name="configs_menu_paste">从剪贴板导入</string>
     <string name="configs_clipboard_empty">剪贴板中没有配置或订阅链接。</string>
     <string name="configs_scan_prompt">将相机对准配置或订阅的二维码</string>
+
+    <!-- The way to the public V2Ray configs on the home screen -->
+    <string name="home_v2ray_title">免费 V2Ray 配置</string>
+    <string name="home_v2ray_desc">数百个免费配置，在你的网络上测试。WARP 被封锁时的另一条路。</string>
+    <string name="home_v2ray_stuck_title">连接太慢？试试 V2Ray</string>
+    <string name="home_v2ray_stuck_desc">在封锁 WARP 的网络上，免费公共配置往往能连通。</string>
+    <string name="home_v2ray_open">打开</string>
+
+    <!-- The DNS tab -->
+    <string name="tab_dns">DNS</string>
+    <string name="protocol_trait_dns">断网时使用 · 较慢</string>
+    <string name="dns_title">断网时使用</string>
+    <string name="dns_about">把连接放进 DNS 查询里传输；其他通道都被封锁时，它往往仍能通过。速度较慢：适合收发消息和阅读，不适合看视频。寻找通道最多可能需要三分钟。</string>
+    <string name="dns_paste">粘贴服务器</string>
+    <string name="dns_scan">扫描二维码</string>
+    <string name="dns_auto">自动</string>
+    <string name="dns_auto_desc">尝试所有服务器，保留第一个有响应的</string>
+    <string name="dns_own">我的服务器</string>
+    <string name="dns_public">公共服务器</string>
+    <string name="dns_public_note">由志愿者提供，可能只在断网期间开启。如果都没有响应，请添加自己的服务器：soar:// 链接</string>
+    <string name="dns_added">已添加 %d 个服务器</string>
+    <string name="dns_nothing_added">未找到 DNS 服务器。请先复制 soar:// 链接</string>
+    <string name="dns_scan_title">此网络的 DNS 服务器</string>
+    <string name="dns_scan_about">找出约 2600 个 DNS 服务器中哪些能在您的网络上承载隧道。请在断网前完成，大约需要一分钟。</string>
+    <string name="dns_scan_running">正在扫描… 目前 %d 个可用</string>
+    <string name="dns_scan_done">此处有 %d 个 DNS 服务器可用，已保存供下次连接使用。</string>
+    <string name="dns_scan_none">没有可用的。可能是此网络屏蔽了它们，或公共服务器未开启。</string>
+    <string name="dns_scan_start">扫描 DNS</string>
+    <string name="dns_scan_stop">停止</string>
+    <string name="dns_scan_failed">无法进行扫描</string>
+    <string name="dns_remove">删除</string>
 </resources>

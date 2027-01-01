@@ -18,8 +18,9 @@ pub(super) const TUNNEL_STOPPED: &str = "the tunnel stopped carrying traffic";
 const PROBE_EVERY: Duration = Duration::from_secs(15);
 /// After a miss the next probe comes sooner, so a dead hop is found in
 /// seconds rather than minutes.
-const RETRY_AFTER_MISS: Duration = Duration::from_secs(5);
-/// Misses in a row before the tunnel counts as dead: ~45s on a slow line.
+const RETRY_AFTER_MISS: Duration = Duration::from_secs(2);
+/// Misses in a row before the tunnel counts as dead: under 30s, about as long
+/// as the core itself gets to replace a broken connection under the tunnel.
 const TUNNEL_MISSES: u32 = 3;
 /// Misses in a row before Psiphon counts as lost though it says it is up.
 const RELAY_MISSES: u32 = 2;
@@ -61,17 +62,18 @@ impl Engine {
         }
         watch.next_probe = Instant::now() + PROBE_EVERY;
 
-        // Over 64 KB came in since the last probe: the tunnel is busy, and a
-        // probe that timed out behind that traffic says nothing about it.
+        // Over 64 KB came in since the last probe: it carries, and a test
+        // connection would only compete with a video.
         let moved = self.front.stats.down.load(std::sync::atomic::Ordering::Relaxed);
         let busy = moved.saturating_sub(watch.moved) > 64 * 1024;
         watch.moved = moved;
+        if busy {
+            watch.tunnel_misses = 0;
+            watch.relay_misses = 0;
+            return None;
+        }
         // Real data from outside Cloudflare, not just a granted CONNECT to it.
         if !ports::reaches(watch.inner).await {
-            if busy {
-                watch.tunnel_misses = 0;
-                return None;
-            }
             watch.tunnel_misses += 1;
             watch.next_probe = Instant::now() + RETRY_AFTER_MISS;
             log::warn!(target: "freeport", "[-] the tunnel did not carry a test connection ({}/{TUNNEL_MISSES})", watch.tunnel_misses);

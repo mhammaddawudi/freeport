@@ -33,6 +33,12 @@
         <button id="portal" class="portal" aria-live="polite"><canvas id="portal-canvas"></canvas></button>
         <div id="timer" class="timer"><i data-glyph="clock"></i><span id="timer-text"></span></div>
 
+        <button type="button" id="v2-card" class="card v2-card">
+          <span class="tile"><i data-glyph="v2ray"></i></span>
+          <span class="grow"><span class="title" id="v2-card-title"></span><span class="hint" id="v2-card-desc"></span></span>
+          <span class="v2-card-open" data-t="home_v2ray_open"></span>
+        </button>
+
         <div class="card region" id="region">
           <div class="row">
             <span id="region-flag" class="flag-tile"></span>
@@ -69,17 +75,29 @@
         </div>
         <div class="segmented v2-pages" id="v2-pages" style="--n:2;--i:0">
           <span class="pill-slide"></span>
-          <button class="opt on" data-page="mine" data-t="configs_page_mine"></button>
-          <button class="opt" data-page="public" data-t="configs_page_public"></button>
+          <button class="opt on" data-page="public" data-t="configs_page_public"></button>
+          <button class="opt" data-page="mine" data-t="configs_page_mine"></button>
         </div>
-        <div id="v2-mine"></div>
-        <div id="v2-public" hidden></div>
+        <div id="v2-mine" hidden></div>
+        <div id="v2-public"></div>
         <div class="v2-bar" id="v2-bar">
           <div class="v2-pill">
             <span class="v2-dot"></span>
             <div class="grow"><div class="title" id="v2-bar-state"></div><div class="hint" id="v2-bar-detail"></div></div>
           </div>
           <button id="v2-connect" class="v2-connect"><span class="v2-ring"></span><i data-glyph="power"></i></button>
+        </div>
+      </section>
+
+      <section class="tab" id="tab-dns" hidden>
+        <div class="v2-head"><div class="v2-title" data-t="tab_dns"></div></div>
+        <div id="dns-page"></div>
+        <div class="v2-bar" id="dns-bar">
+          <div class="v2-pill">
+            <span class="v2-dot"></span>
+            <div class="grow"><div class="title" id="dns-bar-state"></div><div class="hint" id="dns-bar-detail"></div></div>
+          </div>
+          <button id="dns-connect" class="v2-connect"><span class="v2-ring"></span><i data-glyph="power"></i></button>
         </div>
       </section>
 
@@ -165,6 +183,7 @@
   <nav class="tabbar">
     <button data-tab="home" class="active"><i data-glyph="shield"></i><span data-t="tab_home"></span></button>
     <button data-tab="v2ray"><i data-glyph="v2ray"></i><span data-t="tab_configs"></span></button>
+    <button data-tab="dns"><i data-glyph="globe"></i><span data-t="tab_dns"></span></button>
     <button data-tab="settings"><i data-glyph="sliders"></i><span data-t="tab_settings"></span></button>
     <button data-tab="logs"><i data-glyph="terminal"></i><span data-t="tab_logs"></span></button>
   </nav>
@@ -172,9 +191,11 @@
   <div id="v2-menu" class="menu" role="menu" hidden></div>
   <div id="v2-dialog" class="dialog" hidden></div>
   <input id="v2-file" type="file" accept="image/*" hidden>
+  <input id="dns-file" type="file" accept="image/*" hidden>
 
   <script src="i18n.js"></script>
   <script src="v2ray-i18n.js"></script>
+  <script src="dns-i18n.js"></script>
   <script src="glyphs.js"></script>
   <script src="flags.js"></script>
   <script src="choices.js"></script>
@@ -182,6 +203,7 @@
   <script src="portal.js"></script>
   <script src="perapp.js"></script>
   <script src="v2ray.js"></script>
+  <script src="dns.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

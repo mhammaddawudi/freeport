@@ -15,7 +15,7 @@ const PROTOCOLS = [
   { id: "tor", name: "Tor", desc: "tor_desc", glyph: "onion" },
 ];
 // Psiphon, Tor and V2Ray leave on their own: region unlock has nothing to ride on.
-const DIRECT = ["psiphon", "tor", "mine", "v2ray"];
+const DIRECT = ["psiphon", "tor", "mine", "v2ray", "dns"];
 // Direct protocols that leave where their servers are; Psiphon can be told where to leave.
 const NO_REGION = DIRECT.filter((protocol) => protocol !== "psiphon");
 const COUNTRIES = ["", "DE", "NL", "GB", "FR", "US", "CA", "AU", "SE", "FI", "CH", "AT", "SG", "JP"];
@@ -92,9 +92,9 @@ function homeProtocol() {
   return (state.settings && state.settings.home_protocol) || "auto";
 }
 
-// What Home shows: a V2Ray session belongs to the V2Ray tab.
+// What Home shows: a V2Ray or DNS session belongs to its own tab.
 function homeStatus() {
-  return V2ray.owns() ? { phase: "idle" } : state.status;
+  return V2ray.owns() || Dns.owns() ? { phase: "idle" } : state.status;
 }
 
 function countryRow(code, extra = "") {
@@ -156,10 +156,28 @@ function renderStatus() {
   $("region-sub").textContent = exit ? countryName(exit) : "";
   state.connectedAt = connected && s.connected_secs != null ? Date.now() - s.connected_secs * 1000 : null;
   renderTimer();
+  renderV2Card(s.phase);
   renderProtocols();
   Portal.setPhase(s.phase);
   WarpField.setMood(moodOf(s.phase));
   V2ray.renderBar();
+  Dns.renderBar();
+}
+
+// The way to the free public V2Ray configs: aside while connected, and offered
+// as the way out when connecting drags on or fails.
+const DOUBT_MS = 12000;
+
+function renderV2Card(phase) {
+  const searching = ["preparing", "scanning", "connecting"].includes(phase);
+  if (!searching) state.searchingSince = null;
+  else if (!state.searchingSince) state.searchingSince = Date.now();
+  const urgent = phase === "reconnecting" || (searching && Date.now() - state.searchingSince >= DOUBT_MS);
+  const card = $("v2-card");
+  card.hidden = phase === "connected";
+  card.classList.toggle("urgent", urgent);
+  $("v2-card-title").textContent = t(urgent ? "home_v2ray_stuck_title" : "home_v2ray_title");
+  $("v2-card-desc").textContent = t(urgent ? "home_v2ray_stuck_desc" : "home_v2ray_desc");
 }
 
 function renderTimer() {
@@ -284,12 +302,12 @@ function setPicker(open) {
   $("picker-head").setAttribute("aria-expanded", String(open));
 }
 
-// Choosing on Home never touches a V2Ray session; it moves a Home one.
+// Choosing on Home never touches a V2Ray or DNS session; it moves a Home one.
 async function chooseProtocol(id) {
   if (!state.settings || homeProtocol() === id) return;
   const homeLive = homeStatus().phase !== "idle";
-  const v2rayLive = V2ray.owns();
-  await saveSettings({ ...state.settings, home_protocol: id, protocol: v2rayLive ? state.settings.protocol : id }, false);
+  const tabLive = V2ray.owns() || Dns.owns();
+  await saveSettings({ ...state.settings, home_protocol: id, protocol: tabLive ? state.settings.protocol : id }, false);
   if (homeLive) await invoke("connect").catch((e) => toast(String(e)));
 }
 
@@ -422,7 +440,7 @@ async function refreshTraffic() {
 function showTab(tab) {
   state.tab = tab;
   document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  ["home", "v2ray", "settings", "logs"].forEach((name) => {
+  ["home", "v2ray", "dns", "settings", "logs"].forEach((name) => {
     const section = $(`tab-${name}`);
     const showing = name === tab;
     if (showing && section.hidden) {
@@ -433,7 +451,15 @@ function showTab(tab) {
     section.hidden = !showing;
   });
   V2ray.visible(tab === "v2ray");
+  Dns.visible(tab === "dns");
+  if (tab === "v2ray" && !loadPrefs().configsSeen) savePrefs({ ...loadPrefs(), configsSeen: true });
+  markConfigs();
   if (tab === "logs") refreshLogs().then(() => { $("logs").scrollTop = $("logs").scrollHeight; });
+}
+
+// A dot on the V2Ray tab until it was opened once.
+function markConfigs() {
+  document.querySelector('.tabbar [data-tab="v2ray"]').classList.toggle("marked", !loadPrefs().configsSeen);
 }
 
 function placeFieldFocus() {
@@ -447,6 +473,8 @@ function wire(prefs) {
   $("picker-head").addEventListener("click", () => setPicker(!$("picker").classList.contains("open")));
   document.querySelectorAll(".tabbar button").forEach((b) => b.addEventListener("click", () => { showTab(b.dataset.tab); placeFieldFocus(); }));
   document.querySelectorAll("[data-link]").forEach((b) => b.addEventListener("click", () => invoke("open_link", { url: b.dataset.link }).catch((e) => toast(String(e)))));
+  $("v2-card").addEventListener("click", () => { V2ray.showPublic(); showTab("v2ray"); placeFieldFocus(); });
+  markConfigs();
   $("country-current").addEventListener("click", () => toggleCountries());
   document.addEventListener("click", (e) => { if (!$("country-picker").contains(e.target)) toggleCountries(false); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") toggleCountries(false); });
@@ -469,12 +497,13 @@ function wire(prefs) {
     renderCountries();
     renderStatus();
     V2ray.render();
+    Dns.render();
   });
   $("theme").addEventListener("change", (e) => {
     savePrefs({ ...loadPrefs(), theme: e.target.value });
     applyTheme(e.target.value);
   });
-  window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme(loadPrefs().theme || "dark"));
+  window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme(loadPrefs().theme || "system"));
   document.querySelector("main").addEventListener("scroll", placeFieldFocus, { passive: true });
   window.addEventListener("resize", placeFieldFocus);
   $("language").value = prefs.language;
@@ -484,10 +513,10 @@ function wire(prefs) {
 function fillStaticSelects() {
   fillSelect(document.querySelector('[data-setting="ip_version"]'), IP_VERSIONS, (v) => ({ v4: "IPv4", v6: "IPv6", both: "IPv4 + IPv6" })[v]);
   fillSelect($("language"), Object.keys(LANGUAGES), (v) => LANGUAGES[v].label);
-  fillSelect($("theme"), ["dark", "light", "system"], (v) => t(`theme_${v}`));
+  fillSelect($("theme"), ["system", "dark", "light"], (v) => t(`theme_${v}`));
   const prefs = loadPrefs();
   $("language").value = prefs.language || guessLanguage();
-  $("theme").value = prefs.theme || "dark";
+  $("theme").value = prefs.theme || "system";
   renderSettings();
   Choices.syncAll();
 }
@@ -495,7 +524,7 @@ function fillStaticSelects() {
 async function start() {
   if (LITE) document.body.classList.add("lite");
   hydrateGlyphs();
-  const prefs = { language: guessLanguage(), theme: "dark", ...loadPrefs() };
+  const prefs = { language: guessLanguage(), theme: "system", ...loadPrefs() };
   applyLanguage(prefs.language);
   applyTheme(prefs.theme);
   const snapshot = await invoke("snapshot");
@@ -511,13 +540,14 @@ async function start() {
   fillStaticSelects();
   wire(prefs);
   V2ray.init();
+  Dns.init();
   renderStatus();
   requestAnimationFrame(placeFieldFocus);
   await listen("status", (event) => {
     state.status = event.payload;
     renderStatus();
   });
-  setInterval(() => { renderTimer(); refreshTraffic(); }, 1000);
+  setInterval(() => { renderTimer(); renderV2Card(homeStatus().phase); refreshTraffic(); }, 1000);
   setInterval(refreshLogs, 1500);
 }
 

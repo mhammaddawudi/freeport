@@ -47,8 +47,9 @@ pub enum Scope {
 }
 
 /// sing-box's configuration: the interface, DNS answered through the tunnel,
-/// Freeport's own traffic and the local network left direct.
-pub fn config(socks_port: u16, scope: &Scope, own: &[String]) -> Value {
+/// Freeport's own traffic and the local network left direct. `strict` keeps
+/// Windows from asking any other DNS server; the DNS tunnel itself needs those.
+pub fn config(socks_port: u16, scope: &Scope, own: &[String], strict: bool) -> Value {
     let own_rule: Vec<String> = own.iter().map(|path| path_pattern(path)).collect();
     let patterns = |paths: &[String]| paths.iter().map(|path| path_pattern(path)).collect::<Vec<_>>();
     let (proxied, skipped) = match scope {
@@ -94,7 +95,7 @@ pub fn config(socks_port: u16, scope: &Scope, own: &[String]) -> Value {
             "address": ["172.19.0.1/30"],
             "mtu": 1500,
             "auto_route": true,
-            "strict_route": true,
+            "strict_route": strict,
             "stack": "mixed"
         }],
         "outbounds": [
@@ -136,26 +137,26 @@ impl Tun {
     /// Brings the interface to [scope]. The administrator watchdog stays
     /// up from the first prompt until Freeport quits, so a reload, a
     /// reconnect or a new set of apps never asks again.
-    pub fn apply(&self, socks_port: u16, scope: &Scope) -> Result<()> {
+    pub fn apply(&self, socks_port: u16, scope: &Scope, strict: bool) -> Result<()> {
         let _turn = self.busy.lock();
-        self.start_locked(socks_port, scope)
+        self.start_locked(socks_port, scope, strict)
     }
 
     /// Writes the configuration and starts the interface; returns once it is
     /// up. Asks for administrator rights only when no watchdog runs yet, and
     /// blocks while that prompt is open.
-    pub fn start(&self, socks_port: u16, scope: &Scope) -> Result<()> {
+    pub fn start(&self, socks_port: u16, scope: &Scope, strict: bool) -> Result<()> {
         let _turn = self.busy.lock();
-        self.start_locked(socks_port, scope)
+        self.start_locked(socks_port, scope, strict)
     }
 
     /// Asks for administrator rights now and leaves the watchdog waiting,
     /// without starting the interface: called when TUN mode is switched on
     /// and when Freeport starts with it on, so the prompt never interrupts
     /// a connection. Does nothing when a watchdog already runs.
-    pub fn authorize(&self, socks_port: u16, scope: &Scope) -> Result<()> {
+    pub fn authorize(&self, socks_port: u16, scope: &Scope, strict: bool) -> Result<()> {
         let _turn = self.busy.lock();
-        let (dir, binary, config_path) = prepare(socks_port, scope)?;
+        let (dir, binary, config_path) = prepare(socks_port, scope, strict)?;
         let files = Files::in_dir(&dir);
         if helper_alive(&files) {
             return Ok(());
@@ -173,9 +174,9 @@ impl Tun {
         Ok(())
     }
 
-    fn start_locked(&self, socks_port: u16, scope: &Scope) -> Result<()> {
+    fn start_locked(&self, socks_port: u16, scope: &Scope, strict: bool) -> Result<()> {
         let was = self.is_running();
-        let (dir, binary, config_path) = prepare(socks_port, scope)?;
+        let (dir, binary, config_path) = prepare(socks_port, scope, strict)?;
         let files = Files::in_dir(&dir);
         let _ = fs::remove_file(&files.pid);
         if helper_alive(&files) {
@@ -283,14 +284,14 @@ fn wait_gone(file: &Path, tries: u32) -> bool {
 }
 
 /// Writes and checks the configuration; returns the folder, sing-box and the config path.
-fn prepare(socks_port: u16, scope: &Scope) -> Result<(PathBuf, PathBuf, PathBuf)> {
+fn prepare(socks_port: u16, scope: &Scope, strict: bool) -> Result<(PathBuf, PathBuf, PathBuf)> {
     if !is_available() {
         bail!("TUN mode is not in this build");
     }
     let dir = settings::sub_dir("tun")?;
     let binary = install(&dir)?;
     let config_path = dir.join("config.json");
-    let text = serde_json::to_vec_pretty(&config(socks_port, scope, &own_paths()))?;
+    let text = serde_json::to_vec_pretty(&config(socks_port, scope, &own_paths(), strict))?;
     fs::write(&config_path, text).context("could not write the TUN configuration")?;
     let check = std::process::Command::new(&binary).args(["check", "-c"]).arg(&config_path).output();
     if let Ok(out) = check {
@@ -480,7 +481,7 @@ mod tests {
 
     #[test]
     fn everything_goes_to_the_proxy_but_freeport_itself() {
-        let value = config(1819, &Scope::Everything, &["/Applications/Freeport.app".into()]);
+        let value = config(1819, &Scope::Everything, &["/Applications/Freeport.app".into()], true);
         assert_eq!(value["route"]["final"], "proxy");
         assert_eq!(value["outbounds"][0]["server_port"], 1819);
         let own = &value["route"]["rules"][2]["process_path_regex"][0];
@@ -489,7 +490,7 @@ mod tests {
 
     #[test]
     fn per_app_sends_only_chosen_apps_and_their_dns() {
-        let value = config(1819, &Scope::Apps(vec!["/Applications/Telegram.app".into()]), &[]);
+        let value = config(1819, &Scope::Apps(vec!["/Applications/Telegram.app".into()]), &[], true);
         assert_eq!(value["route"]["final"], "direct");
         assert_eq!(value["dns"]["final"], "local");
         let rules = value["route"]["rules"].as_array().unwrap();
@@ -499,7 +500,7 @@ mod tests {
 
     #[test]
     fn warp_edges_never_loop_into_the_interface() {
-        let value = config(1819, &Scope::Everything, &[]);
+        let value = config(1819, &Scope::Everything, &[], true);
         let rules = value["route"]["rules"].as_array().unwrap();
         let warp = rules.iter().position(|r| r["ip_cidr"][0] == "162.159.192.0/22").unwrap();
         let reject = rules.iter().position(|r| r["action"] == "reject").unwrap();
@@ -509,7 +510,7 @@ mod tests {
 
     #[test]
     fn all_but_leaves_the_chosen_apps_direct() {
-        let value = config(1819, &Scope::AllBut(vec!["/Applications/Telegram.app".into()]), &[]);
+        let value = config(1819, &Scope::AllBut(vec!["/Applications/Telegram.app".into()]), &[], true);
         assert_eq!(value["route"]["final"], "proxy");
         assert_eq!(value["dns"]["final"], "remote");
         let rules = value["route"]["rules"].as_array().unwrap();
@@ -535,7 +536,7 @@ mod tests {
         let binary = install(&dir).unwrap();
         for scope in [Scope::Everything, Scope::Apps(vec!["/Applications/Safari.app".into()]), Scope::AllBut(vec!["/Applications/Safari.app".into()])] {
             let path = dir.join("config.json");
-            fs::write(&path, serde_json::to_vec(&config(1819, &scope, &["/Applications/Freeport.app".into()])).unwrap()).unwrap();
+            fs::write(&path, serde_json::to_vec(&config(1819, &scope, &["/Applications/Freeport.app".into()], true)).unwrap()).unwrap();
             let out = std::process::Command::new(&binary).args(["check", "-c"]).arg(&path).output().unwrap();
             assert!(out.status.success(), "{scope:?}: {}", String::from_utf8_lossy(&out.stderr));
         }

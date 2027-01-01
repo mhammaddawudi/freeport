@@ -28,8 +28,12 @@ class SpeedGuard(
     private val samples = ArrayDeque<Pair<Long, Long>>()
     private var lastSuspicionAt = Long.MIN_VALUE / 2
 
-    /** How slow counts as slow: a share of the baseline, never below what video needs. */
-    val floorKbps: Long = maxOf(MIN_FLOOR_KBPS, baselineKbps * FLOOR_PERCENT / 100)
+    /**
+     * How slow counts as slow: a share of the baseline, within what video
+     * needs. Above [MAX_FLOOR_KBPS] reels play whatever the edge did at first,
+     * and moving a session that plays would only interrupt it.
+     */
+    val floorKbps: Long = (baselineKbps * FLOOR_PERCENT / 100).coerceIn(MIN_FLOOR_KBPS, MAX_FLOOR_KBPS)
 
     /** Records the cumulative bytes received at this moment. */
     fun feed(rxBytes: Long) {
@@ -106,5 +110,6 @@ class SpeedGuard(
 
         /** Reels need roughly this much; below it they stall whatever the baseline was. */
         const val MIN_FLOOR_KBPS = 250L
+        const val MAX_FLOOR_KBPS = 400L
     }
 }

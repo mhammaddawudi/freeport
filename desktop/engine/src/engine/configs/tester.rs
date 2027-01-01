@@ -19,6 +19,8 @@ const KNOCK_PARALLEL: usize = 256;
 const KNOCK_TIMEOUT: Duration = Duration::from_secs(2);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(8);
 const SPEED_BYTES: usize = 3_000_000;
+const UPLOAD_BYTES: usize = 96 * 1024;
+const UPLOAD_WINDOW: Duration = Duration::from_secs(4);
 /// Free local ports for test inbounds are searched for from here.
 const TEST_BASE: u16 = 43_819;
 
@@ -80,18 +82,32 @@ pub async fn probe(links: &[ShareLink]) -> Vec<Healthy> {
     }
 }
 
-/// Each config's download, one after another, `window` each.
-pub async fn measure(healthy: Vec<Healthy>, window: Duration) -> Vec<Healthy> {
+/// Each config's download, one after another, `window` each; with `uploads`, whether it sends too.
+pub async fn measure(healthy: Vec<Healthy>, window: Duration, uploads: bool) -> Vec<Healthy> {
     let links: Vec<ShareLink> = healthy.iter().map(|h| h.link.clone()).collect();
     let Some(routes) = routes_for(&links) else { return healthy };
     let Ok(_running) = xray::start(&routes, "speed", false).await else { return healthy };
     let mut measured = Vec::with_capacity(healthy.len());
     for (route, mut h) in routes.iter().zip(healthy) {
         h.kbps = board::measure(route.port, SPEED_BYTES, window, 0).await.map(|m| m.kbps).unwrap_or(0);
-        log::info!(target: "freeport", "[*] configs: {} carries {} KB/s ({}ms)", h.link.label(), h.kbps, h.delay_ms);
+        let sends = !uploads || h.kbps == 0 || accepts(route.port).await;
+        let note = if sends { "" } else { ", but uploads stall" };
+        log::info!(target: "freeport", "[*] configs: {} carries {} KB/s ({}ms){note}", h.link.label(), h.kbps, h.delay_ms);
+        h.kbps = rated(h.kbps, sends);
         measured.push(h);
     }
     measured
+}
+
+/// Whether a small upload through the config gets there.
+async fn accepts(port: u16) -> bool {
+    matches!(timeout(UPLOAD_WINDOW, board::measure_up(port, UPLOAD_BYTES)).await, Ok(Ok(_)))
+}
+
+/// A config that takes nothing in still plays videos, but messages and
+/// photos hang: it ranks far behind.
+fn rated(kbps: u64, sends: bool) -> u64 {
+    if sends { kbps } else { kbps / 4 }
 }
 
 fn routes_for(links: &[ShareLink]) -> Option<Vec<Route>> {
@@ -134,4 +150,12 @@ pub async fn answers(port: u16) -> Option<u64> {
     .await
     .ok()
     .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_config_that_cannot_upload_ranks_behind_a_slower_one_that_can() {
+        assert!(super::rated(2_000, false) < super::rated(800, true));
+    }
 }

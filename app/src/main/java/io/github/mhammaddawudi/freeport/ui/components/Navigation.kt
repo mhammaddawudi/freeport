@@ -12,7 +12,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,6 +43,7 @@ import androidx.compose.ui.graphics.lerp
 enum class WarpTab(@StringRes val label: Int, val glyph: GlyphKind) {
     Home(R.string.tab_home, GlyphKind.Shield),
     Configs(R.string.tab_configs, GlyphKind.V2Ray),
+    Dns(R.string.tab_dns, GlyphKind.Globe),
     Settings(R.string.tab_settings, GlyphKind.Sliders),
     Logs(R.string.tab_logs, GlyphKind.Terminal),
 }
@@ -51,6 +55,8 @@ fun FloatingTabBar(
     onSelect: (WarpTab) -> Unit,
     accent: Color,
     modifier: Modifier = Modifier,
+    /** Tabs with something the person has not seen yet. */
+    marked: Set<WarpTab> = emptySet(),
 ) {
     val shape = RoundedCornerShape(28.dp)
     Row(
@@ -79,10 +85,15 @@ fun FloatingTabBar(
                     .clip(RoundedCornerShape(22.dp))
                     .background(pill)
                     .clickable(role = Role.Tab) { onSelect(tab) }
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Glyph(tab.glyph, foreground, Modifier.size(20.dp))
+                Box {
+                    Glyph(tab.glyph, foreground, Modifier.size(20.dp))
+                    if (tab in marked && !active) {
+                        Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-3).dp).size(8.dp).clip(CircleShape).background(WarpColors.Mint))
+                    }
+                }
                 AnimatedVisibility(
                     visible = active,
                     enter = expandHorizontally() + fadeIn(),

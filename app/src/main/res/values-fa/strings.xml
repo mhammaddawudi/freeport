@@ -266,4 +266,35 @@
     <string name="configs_menu_paste">وارد کردن از کلیپ‌بورد</string>
     <string name="configs_clipboard_empty">کلیپ‌بورد لینک کانفیگ یا اشتراکی ندارد.</string>
     <string name="configs_scan_prompt">دوربین را روی کیوآرکد کانفیگ یا اشتراک بگیرید</string>
+
+    <!-- The way to the public V2Ray configs on the home screen -->
+    <string name="home_v2ray_title">کانفیگ‌های رایگان V2Ray</string>
+    <string name="home_v2ray_desc">صدها کانفیگ رایگان که روی شبکه‌ی خودتان تست می‌شوند. راه دیگری برای وقتی که وارپ بسته است.</string>
+    <string name="home_v2ray_stuck_title">وصل نمی‌شود؟ V2Ray را امتحان کنید</string>
+    <string name="home_v2ray_stuck_desc">کانفیگ‌های رایگان عمومی خیلی وقت‌ها از شبکه‌ای که وارپ را بسته رد می‌شوند.</string>
+    <string name="home_v2ray_open">باز کردن</string>
+
+    <!-- The DNS tab -->
+    <string name="tab_dns">DNS</string>
+    <string name="protocol_trait_dns">برای وقت قطعی اینترنت · کند</string>
+    <string name="dns_title">برای وقتی که اینترنت قطع است</string>
+    <string name="dns_about">اتصال شما را داخل پرسش‌های DNS می‌فرستد؛ راهی که وقتی بقیه‌ی راه‌ها بسته‌اند اغلب هنوز باز است. کند است: برای پیام و خواندن خوب است، نه ویدیو. پیدا کردن راه ممکن است تا سه دقیقه طول بکشد.</string>
+    <string name="dns_paste">چسباندن سرور</string>
+    <string name="dns_scan">اسکن QR</string>
+    <string name="dns_auto">خودکار</string>
+    <string name="dns_auto_desc">همه‌ی سرورها را امتحان می‌کند و اولی را که جواب داد نگه می‌دارد</string>
+    <string name="dns_own">سرورهای من</string>
+    <string name="dns_public">سرورهای عمومی</string>
+    <string name="dns_public_note">داوطلب‌ها این‌ها را گذاشته‌اند و شاید فقط وقت قطعی اینترنت روشنشان کنند. اگر هیچ‌کدام جواب نداد، سرور خودتان را اضافه کنید: یک لینک ⁦soar://⁩</string>
+    <string name="dns_added">%d سرور اضافه شد</string>
+    <string name="dns_nothing_added">سرور DNS پیدا نشد. اول یک لینک ⁦soar://⁩ کپی کنید</string>
+    <string name="dns_scan_title">DNSهای این شبکه</string>
+    <string name="dns_scan_about">پیدا می‌کند کدام‌یک از حدود ۲۶۰۰ DNS روی شبکه‌ی شما تونل را رد می‌کنند. قبل از قطعی انجامش دهید؛ حدود یک دقیقه طول می‌کشد.</string>
+    <string name="dns_scan_running">در حال اسکن… تا الان %d تا سالم</string>
+    <string name="dns_scan_done">%d تا DNS اینجا سالم‌اند و برای اتصال بعدی ذخیره شدند.</string>
+    <string name="dns_scan_none">هیچ‌کدام کار نکرد. یا این شبکه آن‌ها را بسته، یا سرورهای عمومی خاموش‌اند.</string>
+    <string name="dns_scan_start">اسکن DNS</string>
+    <string name="dns_scan_stop">توقف</string>
+    <string name="dns_scan_failed">اسکن انجام نشد</string>
+    <string name="dns_remove">حذف</string>
 </resources>

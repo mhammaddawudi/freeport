@@ -26,17 +26,13 @@ pub fn is_free(port: u16) -> bool {
 /// Where readiness probes ask the tunnel to connect. Only the CONNECT is
 /// made, so nothing is sent to it.
 const PROBE_HOST: &str = "www.cloudflare.com";
-const PROBE_EVERY: Duration = Duration::from_millis(500);
+const PROBE_EVERY: Duration = Duration::from_millis(200);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Whether the SOCKS5 proxy on `port` can open a connection through the
 /// tunnel right now.
 pub async fn carries(port: u16) -> bool {
-    let attempt = async {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
-        socks::connect(&mut stream, PROBE_HOST, 443).await
-    };
-    matches!(timeout(PROBE_TIMEOUT, attempt).await, Ok(Ok(())))
+    matches!(timeout(PROBE_TIMEOUT, grants(port, PROBE_HOST)).await, Ok(Ok(())))
 }
 
 /// Sites outside Cloudflare, each answering plain HTTP on port 80. A tunnel
@@ -48,38 +44,75 @@ const OUTSIDE: [(&str, &str); 3] = [
     ("telegram.org", "/"),
     ("www.instagram.com", "/"),
 ];
-const REACH_TIMEOUT: Duration = Duration::from_secs(6);
-
-/// Whether real data comes back from outside Cloudflare through the proxy
-/// on `port`: true as soon as any of [OUTSIDE] answers with an HTTP status line.
-pub async fn reaches(port: u16) -> bool {
-    let mut web = false;
-    for (host, path) in OUTSIDE {
-        if matches!(timeout(REACH_TIMEOUT, answers(port, host, path)).await, Ok(Ok(true))) {
-            web = true;
-            break;
-        }
-    }
-    web && reaches_telegram(port).await
-}
+const REACH_TIMEOUT: Duration = Duration::from_secs(7);
+/// A single answer starts with one site and one data centre; the others join when those are slow.
+const SECOND_WAVE: Duration = Duration::from_millis(1_500);
+/// How many new connections must open before Automatic trusts a tunnel, of the four it tries.
+pub const OPENS_NEEDED: usize = 3;
 
 /// Telegram's own data centres, by address: the app talks to these, not to
 /// telegram.org, and a filter can stall them while web pages still load.
 const TELEGRAM_DCS: [&str; 3] = ["149.154.167.51", "149.154.175.53", "91.108.56.130"];
 
-/// Whether a TCP connection to a Telegram data centre completes through the
-/// proxy: it grants the CONNECT only once the handshake with the DC is done.
-async fn reaches_telegram(port: u16) -> bool {
-    for dc in TELEGRAM_DCS {
-        let attempt = async {
-            let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
-            socks::connect(&mut stream, dc, 443).await
-        };
-        if matches!(timeout(REACH_TIMEOUT, attempt).await, Ok(Ok(()))) {
-            return true;
-        }
+/// Whether real data comes back from outside Cloudflare through the proxy on `port`.
+pub async fn reaches(port: u16) -> bool {
+    healthy(port, 1).await
+}
+
+/// Whether `opens` new connections to [OUTSIDE] answered, and one of
+/// Telegram's data centres. More than one is asked for before Automatic
+/// hands a tunnel over: one filtered in bursts lets a connection through and
+/// drops most others. A good tunnel costs a round trip, a dead one [REACH_TIMEOUT].
+pub async fn healthy(port: u16, opens: usize) -> bool {
+    use futures::stream::{FuturesUnordered, StreamExt};
+    let hold_back = if opens > 1 { Duration::ZERO } else { SECOND_WAVE };
+    let wait = move |index: usize| if index > 0 { hold_back } else { Duration::ZERO };
+    let mut hosts = OUTSIDE.to_vec();
+    if opens > 1 {
+        hosts.push(OUTSIDE[0]);
     }
-    false
+    let mut sites: FuturesUnordered<_> = hosts
+        .into_iter()
+        .enumerate()
+        .map(|(index, (host, path))| async move {
+            sleep(wait(index)).await;
+            matches!(answers(port, host, path).await, Ok(true))
+        })
+        .collect();
+    let mut centres: FuturesUnordered<_> = TELEGRAM_DCS
+        .into_iter()
+        .enumerate()
+        .map(|(index, dc)| async move {
+            sleep(wait(index)).await;
+            grants(port, dc).await.is_ok()
+        })
+        .collect();
+    let web = async {
+        let mut answered = 0;
+        while let Some(ok) = sites.next().await {
+            answered += usize::from(ok);
+            if answered >= opens {
+                return true;
+            }
+        }
+        false
+    };
+    let telegram = async {
+        while let Some(ok) = centres.next().await {
+            if ok {
+                return true;
+            }
+        }
+        false
+    };
+    let both = async { tokio::try_join!(async { web.await.then_some(()).ok_or(()) }, async { telegram.await.then_some(()).ok_or(()) }).is_ok() };
+    timeout(REACH_TIMEOUT, both).await.unwrap_or(false)
+}
+
+/// The proxy grants a CONNECT only once the TCP handshake with the far end is done.
+async fn grants(port: u16, host: &str) -> anyhow::Result<()> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
+    socks::connect(&mut stream, host, 443).await
 }
 
 async fn answers(port: u16, host: &str, path: &str) -> anyhow::Result<bool> {
@@ -186,6 +219,44 @@ mod tests {
 #[cfg(test)]
 mod reach_tests {
     use super::*;
+
+    /// A proxy behind which every site answers and the first `dead` connections stall.
+    async fn answering(dead: usize) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            for index in 0.. {
+                let (mut client, _) = listener.accept().await.unwrap();
+                if index < dead {
+                    held.push(client);
+                    continue;
+                }
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 512];
+                    let _ = client.read(&mut buffer).await;
+                    let _ = client.write_all(&[0x05, 0x00]).await;
+                    let _ = client.read(&mut buffer).await;
+                    let _ = client.write_all(&[0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await;
+                    if client.read(&mut buffer).await.is_ok_and(|n| n > 0) {
+                        let _ = client.write_all(b"HTTP/1.1 204 No Content\r\n\r\n").await;
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn a_good_tunnel_is_known_at_once_and_a_stalled_first_try_is_not_waited_for() {
+        let started = Instant::now();
+        assert!(healthy(answering(0).await, OPENS_NEEDED).await);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let started = Instant::now();
+        assert!(healthy(answering(2).await, 1).await);
+        assert!(started.elapsed() < Duration::from_secs(4));
+    }
 
     /// A proxy that takes connections and passes nothing back, like a core
     /// that reports a tunnel to a server that has stalled.

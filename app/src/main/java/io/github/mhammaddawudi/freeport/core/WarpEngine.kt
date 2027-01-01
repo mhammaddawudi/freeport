@@ -13,11 +13,9 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,7 +23,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import io.github.mhammaddawudi.freeport.data.WarpSettings
 import io.github.mhammaddawudi.freeport.data.Protocol
-import io.github.mhammaddawudi.freeport.data.ScanMode
+import io.github.mhammaddawudi.freeport.data.IpVersion
 import io.github.mhammaddawudi.freeport.data.SettingsRepository
 import java.io.File
 import java.net.InetAddress
@@ -103,6 +101,8 @@ class WarpEngine(
     private val relay: PsiphonRelay? = null,
     private val board: EdgeBoard = NoEdgeBoard,
     private val networkOf: () -> String = { NetworkKey.UNKNOWN },
+    /** Whether the phone is on any network at all. */
+    private val online: () -> Boolean = { true },
     private val scout: BackgroundScout? = null,
     private val traffic: TunnelTraffic = TunnelTraffic(null),
     /** Psiphon and Tor: tunnels of their own, outside Cloudflare. See [DirectTunnel]. */
@@ -186,31 +186,17 @@ class WarpEngine(
     /** The operator this attempt runs on; edges are remembered and shared per operator. */
     @Volatile private var network: String = NetworkKey.UNKNOWN
 
-    /** Edges this session found too slow; scans skip them. */
+    /** Edges this session found useless; scans skip them. */
     private val slowEdges = ConcurrentHashMap.newKeySet<String>()
 
-    /** How many times this session has dropped a slow edge for another. */
-    @Volatile private var rotations = 0
-
-    /** The fastest edge this session dropped as slow; better than nothing when nothing else carries. */
-    private data class SlowEdge(val settings: WarpSettings, val endpoint: Endpoint, val kbps: Long, val viaAuto: Boolean)
-
-    @Volatile private var bestSlow: SlowEdge? = null
-
-    /** Set while [bestSlow] is being connected: [judge] keeps it however slow. */
-    @Volatile private var settling = false
-
-    /**
-     * Set while Automatic still has another found edge to compare: a slow
-     * edge then makes way for it at once, without a new search.
-     */
-    @Volatile private var autoHasMore = false
-
-    /** What the current edge delivered when it was chosen, in KB/s; 0 when unmeasured. */
+    /** What the current tunnel delivers, in KB/s; 0 while unmeasured. */
     @Volatile private var baseline = 0L
 
-    /** A route the scout measured well above this Automatic session's own; taken at the next poll. */
-    @Volatile private var betterRoute: Pair<Protocol, Endpoint>? = null
+    /** One identity is opened at a time: they are sibling files the core writes on first use. */
+    private val opening = Mutex()
+
+    /** One tunnel at a time beside the session's: they share the second identity. */
+    private val improving = Mutex()
 
     /**
      * Set while a slowed-down session is being replaced under a capture that
@@ -225,9 +211,6 @@ class WarpEngine(
     private val seamless = ArrayDeque<Long>()
 
     private data class CarryOver(val sinceMillis: Long)
-
-    /** Set while Automatic leaves Psiphon or Tor to see whether WARP carries again. */
-    @Volatile private var returningToWarp = false
 
     /** How long Automatic stays on Psiphon or Tor before looking at WARP again; doubles after each failed look. */
     @Volatile private var warpReturnMs = WARP_RETURN_MS
@@ -278,13 +261,11 @@ class WarpEngine(
                     // HTTP/2 shows only once a real handshake answers: Cloudflare's
                     // TCP 443 accepts on networks that then drop the tunnel itself,
                     // so a TCP connect would show a ping for a protocol that never comes up.
-                    // One at a time: MASQUE and WireGuard keep sibling identity files.
                     val opened = tries.mapValues { (_, chosen) -> (identityFor(chosen) as? CoreResult.Ok)?.value }
                     suspend fun scanned(protocol: Protocol) {
                         val chosen = tries.getValue(protocol)
                         val identity = opened[protocol]
                         val rtt = identity?.let {
-                            if (protocol.transport == "masque") core.applyEnvironment(chosen)
                             // A ping, not a search: what has not answered by now shows as such.
                             withTimeoutOrNull(PROBE_SCAN_MS) {
                                 when (val result = core.scan(it, chosen, emptySet(), onRunnersUp = { found -> pool(chosen, found) }) {}) {
@@ -298,11 +279,8 @@ class WarpEngine(
                             known.getValue(protocol).isEmpty() -> noteReach(protocol, NO_ANSWER)
                         }
                     }
-                    launch {
-                        scanned(Protocol.MasqueH3)
-                        scanned(Protocol.MasqueH2)
-                    }
-                    launch { scanned(Protocol.WireGuard) }
+                    core.applyEnvironment(tries.getValue(Protocol.MasqueH2))
+                    AUTO_CANDIDATES.forEach { protocol -> launch { scanned(protocol) } }
                 }
             } finally {
                 _probing.value = false
@@ -348,13 +326,15 @@ class WarpEngine(
      * The phone moved to another network (Wi-Fi off, onto mobile data): a
      * UDP tunnel keeps sending from the old one and would sit dead until the
      * health check gave up on it, so the session starts over on the new one,
-     * with that network's own edges and tuning. Only a session that is up.
+     * with that network's own edges and tuning. In any state: losing the old
+     * network takes a session out of Connected before the new one is there,
+     * and one waiting out its backoff should not wait on.
      */
     fun networkSwitched() {
         scope.launch {
             control.withLock {
                 val current = host ?: return@withLock
-                if (session?.isActive != true || state.value !is ConnectionState.Connected) return@withLock
+                if (session?.isActive != true) return@withLock
                 log.info("[*] the network changed; reconnecting on the new one")
                 stopSession(final = false, during = ConnectionState.Preparing(settings.current().protocol))
                 session = scope.launch { runSession(current) }
@@ -380,20 +360,18 @@ class WarpEngine(
     private suspend fun runSession(host: TunnelHost) {
         var attempt = 0
         var fallback = 0
-        // Transports whose scan found nothing this session: not scanned again,
-        // a failed MASQUE scan alone costs a minute and a half.
+        // Transports whose scan found nothing this session: not scanned again
+        // until every one of them has had its turn.
         val unreachable = mutableSetOf<Protocol>()
         slowEdges.clear()
-        rotations = 0
-        bestSlow = null
         carryOver = null
         nativeExitFailed = false
         refreshes.clear()
         seamless.clear()
-        returningToWarp = false
         warpReturnMs = WARP_RETURN_MS
         try {
             while (true) {
+                if (nextRoute == null) awaitNetwork()
                 network = networkOf()
                 val chosen = settings.current().let { if (nativeExitFailed) it.copy(nativeExit = false) else it }
                 // After a few failures in a row, try another transport. A
@@ -403,20 +381,13 @@ class WarpEngine(
                 if (fallback > 0) {
                     log.info("[*] ${chosen.protocol.displayName} is not getting through, trying ${current.protocol.displayName}")
                 }
-                val outcome = attemptOnce(current, host).let { first ->
-                    if (first.connected || first.rotate || first.refresh) first else settleForSlow(host) ?: first
-                }
-                if (outcome.refresh) {
+                val outcome = takeNextRoute()?.let { hold(it, host) } ?: attemptOnce(current, host)
+                if (outcome.refresh || nextRoute != null) {
                     log.info("[*] ${outcome.reason}")
-                    rotations = 0
                     continue
                 }
                 carryOver = null
                 host.onTunnelDown()
-                if (outcome.rotate) {
-                    log.warn("[-] ${outcome.reason}")
-                    continue
-                }
 
                 if (outcome.connectedForMs >= STABLE_MS) {
                     attempt = 0
@@ -445,60 +416,21 @@ class WarpEngine(
                 delay(wait)
             }
         } finally {
-            withContext(NonCancellable) { host.onTunnelDown() }
+            withContext(NonCancellable) {
+                host.onTunnelDown()
+                takeNextRoute()?.let { finder.close(it) }
+            }
         }
     }
 
-    /**
-     * Goes back to the fastest edge dropped as slow, once nothing faster came
-     * up: a slow connection beats none. Null when there is none to go back to.
-     */
-    /**
-     * Warp in warp for Automatic: run by the core on its own, judged like any
-     * edge, and kept only when it beats the slow one already found. Null when
-     * it did not come up or did not do better.
-     */
-    private suspend fun tryGool(base: WarpSettings, host: TunnelHost): Outcome? {
-        val settings = withFreePort(tuned(base.copy(protocol = Protocol.Gool)))
-        core.applyEnvironment(settings)
-        log.info("[*] automatic: trying ${Protocol.Gool.displayName}")
-        val outcome = runManaged(settings, host, viaAuto = true)
-        if (outcome.connected) return outcome
-        log.warn("[-] ${outcome.reason}")
-        return null
-    }
-
-    /** Why warp in warp is not worth keeping for Automatic, or null when it is. */
-    private suspend fun judgeManaged(settings: WarpSettings): String? {
-        val name = settings.protocol.displayName
-        val measured = ThroughputProbe.measure(settings.socksPort, JUDGE_BYTES, JUDGE_WINDOW_MS)
-            ?: ThroughputProbe.measure(settings.socksPort, JUDGE_BYTES, DEAD_CHECK_MS)
-            ?: return "$name opened but carried no data"
-        val kbps = measured.kbps
-        log.info("[*] $name delivers $kbps KB/s, first byte in ${measured.firstByteMs}ms")
-        val opened = withContext(Dispatchers.IO) { SocksProbe.opens(settings.socksPort) }
-        if (opened < SocksProbe.OPENS_NEEDED) return "$name: only $opened of ${SocksProbe.OPENS_TRIED} new connections opened"
-        if (!withContext(Dispatchers.IO) { SocksProbe.reaches(settings.socksPort) }) return "$name reaches Cloudflare but not the rest of the internet"
-        val slow = bestSlow
-        if (slow != null && kbps <= slow.kbps) return "$name carries $kbps KB/s, no better than ${slow.endpoint.socket} (${slow.kbps} KB/s)"
-        // It won here: tried first on this network next time, while it lasts.
-        cache.rememberAutoFallback(network, Protocol.Gool)
-        bestSlow = null
-        return null
-    }
-
-    private suspend fun settleForSlow(host: TunnelHost): Outcome? {
-        val slow = bestSlow ?: return null
-        bestSlow = null
-        val identity = (identityFor(slow.settings) as? CoreResult.Ok)?.value ?: return null
-        log.info("[*] nothing faster came up; going back to ${slow.endpoint.socket} (${slow.kbps} KB/s)")
-        slowEdges -= slow.endpoint.socket
-        core.applyEnvironment(slow.settings)
-        settling = true
-        return try {
-            runTunnel(identity, slow.endpoint, withFreePort(slow.settings), host, REMEMBERED_STARTUP_MS, slow.viaAuto)
-        } finally {
-            settling = false
+    /** Searching with no network only teaches the caches that everything is dead. */
+    private suspend fun awaitNetwork() {
+        if (online()) return
+        log.info("[*] no network; connecting as soon as there is one")
+        _state.value = ConnectionState.Reconnecting(settings.current().protocol, 0, "no network")
+        // Some phones hide the network from an app in the background, so not forever.
+        withTimeoutOrNull(NETWORK_WAIT_MS) {
+            while (!online()) delay(NETWORK_POLL_MS)
         }
     }
 
@@ -507,9 +439,7 @@ class WarpEngine(
         val reason: String,
         val connectedForMs: Long = 0,
         val connected: Boolean = false,
-        /** The edge worked but was too slow; move to another at once, no backoff. */
-        val rotate: Boolean = false,
-        /** The session slowed down; a fresh tunnel replaces it under the same capture. */
+        /** Another tunnel replaces it under the same capture. */
         val refresh: Boolean = false,
     )
 
@@ -529,19 +459,43 @@ class WarpEngine(
         )
     }
 
-    /** What Automatic expects of [protocol] here: its measured best, or a prior. */
-    /** What [protocol] should carry on this network now: the last hours first, then the long memory. */
-    private fun expectedKbps(protocol: Protocol): Long =
-        tuner.recentSpeedOf(network, protocol)
-            ?: tuner.speedOf(network, protocol)
-            ?: if (protocol.warmsUp) UNMEASURED_WARM_KBPS else UNMEASURED_KBPS
+    private fun recipeOf(settings: WarpSettings) = Recipe(settings.effectiveNoize, settings.masqueMtu, settings.fragmentEnabled)
+
+    /** What the searches learn on the way, kept for the next connection. */
+    private val findings = object : RouteFinder.Events {
+        override suspend fun identity(settings: WarpSettings, spare: Boolean) = identityFor(settings, spare)
+
+        override fun answered(settings: WarpSettings, endpoint: Endpoint) = noteReach(settings.protocol, endpoint.rttMs)
+
+        override fun silent(settings: WarpSettings, message: String) {
+            noteReach(settings.protocol, NO_ANSWER)
+            // Counted against this recipe, so the tuner moves off one the network blocks.
+            tuner.record(network, settings.protocol, recipeOf(settings), 0)
+        }
+
+        override fun foundMore(settings: WarpSettings, endpoints: List<Endpoint>) = pool(settings, endpoints)
+
+        override fun failed(settings: WarpSettings, endpoint: Endpoint, failure: RouteFinder.Failure, reason: String) {
+            if (cache.recall(cacheKey(settings))?.socket == endpoint.socket) cache.forget(cacheKey(settings))
+            if (cache.recallAuto(network)?.second?.socket == endpoint.socket) cache.forgetAuto(network)
+            if (failure != RouteFinder.Failure.Refused) tuner.record(network, settings.protocol, recipeOf(settings), 0)
+            // An edge that refuses the tunnel or carries nothing will do so
+            // again. One that was only slow to come up stays in the pool.
+            if (failure != RouteFinder.Failure.NotUp) {
+                slowEdges += endpoint.socket
+                cache.dropFromPool(cacheKey(settings), endpoint.socket)
+            }
+            noteNativeExitFailed(settings)
+        }
+    }
+
+    private val finder = RouteFinder(core, scope, findings, direct, log)
 
     private suspend fun attemptOnce(chosen: WarpSettings, host: TunnelHost): Outcome {
+        clearGatewayCache()
         if (chosen.protocol == Protocol.Auto) return attemptAuto(chosen, host)
         val requested = tuned(chosen)
         val protocol = requested.protocol
-        clearGatewayCache()
-        core.applyEnvironment(requested)
 
         // Cancelling the core's job does not always bring its listener down
         // with it. Rather than fight a port that may never be released — and
@@ -549,370 +503,104 @@ class WarpEngine(
         // the next free one and tells tun2socks to use that.
         val settings = withFreePort(requested)
         if (protocol.isDirect) return runDirect(settings, host)
+        if (protocol == Protocol.Gool) return runManaged(settings, host)
 
-        show(ConnectionState.Preparing(protocol))
+        show(ConnectionState.Scanning(protocol, ScanProgress(ScanProgress.Phase.Probing)))
         log.info(
             "[*] ${protocol.displayName} · scan ${settings.scanMode.wire} · " +
                 "noize ${settings.effectiveNoize.wire} · ipv${settings.ipVersion.wire}",
         )
-
-        if (protocol == Protocol.Gool) return runManaged(settings, host)
-
+        val free = settings.pinnedPeer.isBlank()
         val shared = sharedEdgesAsync(settings)
-        val identity = when (val opened = identityFor(settings)) {
-            is CoreResult.Ok -> opened.value
-            is CoreResult.Err -> return Outcome("identity: ${opened.message}")
-        }
-
-        if (settings.pinnedPeer.isBlank()) {
-            tryKnown(identity, settings, shared.await(), host, viaAuto = false)?.let { return it }
-        }
-
-        // A refresh that has to scan takes long enough for the person to notice; say so.
-        carryOver = null
-        show(ConnectionState.Scanning(protocol, ScanProgress(ScanProgress.Phase.Provisioning)))
-        log.info("[*] scanning for a reachable edge")
-        val endpoint = when (
-            val scanned = core.scan(identity, settings, slowEdges.toSet(), onRunnersUp = { pool(settings, it) }) { progress ->
-                show(ConnectionState.Scanning(protocol, progress))
-            }
-        ) {
-            is CoreResult.Ok -> scanned.value
-            is CoreResult.Err -> {
-                noteReach(protocol, NO_ANSWER)
-                // Counted against this recipe, so the tuner moves off one the network blocks.
-                tuner.record(network, protocol, Recipe(settings.effectiveNoize, settings.masqueMtu, settings.fragmentEnabled), 0)
-                return Outcome("scan: ${scanned.message}")
-            }
-        }
-        noteReach(protocol, endpoint.rttMs)
-        log.good("[+] edge ${endpoint.socket} answered in ${endpoint.rttMs}ms")
-
-        return runTunnel(identity, endpoint, settings, host)
+        val handoff = NativeExit.handoff(settings) != null
+        val route = finder.find(
+            RouteSearch(
+                wanted = listOf(settings),
+                known = if (free) knownFor(settings, emptyList()).map { settings to it } else emptyList(),
+                alsoKnown = { if (free) knownFor(settings, shared.await()).map { settings to it } else emptyList() },
+                excluded = { slowEdges.toSet() },
+                limitMs = if (handoff) HANDOFF_LIMIT_MS else RouteSearch.PICKED_LIMIT_MS,
+            ),
+        ) ?: return Outcome("scan: no ${protocol.displayName} edge carried anything on this network")
+        return hold(route, host)
     }
 
+    /** This phone's own edges for [settings], measured ones first, then [shared]; the best few. */
+    private fun knownFor(settings: WarpSettings, shared: List<SharedEdge>): List<Endpoint> =
+        (listOfNotNull(cache.recall(cacheKey(settings))) + ranked(settings, shared).map { it.endpoint })
+            .distinctBy { it.socket }
+            .filter { it.socket !in slowEdges }
+            .take(MAX_KNOWN_TRIES)
+
     /**
-     * Picks whatever carries the most, whichever protocol that is.
+     * Opens whatever gets through first, whichever protocol that is.
      *
-     * First the edges measured fastest on this operator — by this phone or by
-     * others — across every protocol, best download first. Only when none of
-     * them comes up does it scan, and then all protocols get the same chance:
-     * the edge that answers quickest wins, and its real speed is checked once
-     * connected ([judge]) like any other.
+     * The edge that carried here last time and a scan of every protocol run
+     * side by side, and Psiphon joins them when WARP is not up within seconds.
+     * What the winner is worth is measured once the person is online; a
+     * better way is then looked for beside it ([improve]).
      */
     private suspend fun attemptAuto(requested: WarpSettings, host: TunnelHost): Outcome {
-        clearGatewayCache()
         val base = withFreePort(requested)
-        show(ConnectionState.Preparing(Protocol.Auto))
-        val candidates = AUTO_CANDIDATES.associateWith { protocol ->
-            tuned(base.copy(protocol = protocol))
+        show(ConnectionState.Scanning(Protocol.Auto, ScanProgress(ScanProgress.Phase.Probing)))
+        log.info("[*] automatic: every protocol at once, the first that carries wins")
+        val fallback = cache.recallAutoFallback(network)
+        if (fallback == Protocol.Gool) {
+            log.info("[*] automatic: ${Protocol.Gool.displayName} carried best on this network last time, trying it first")
+            openGool(base, GOOL_AGAIN_STARTUP_MS).route?.let { return hold(it, host) }
+            cache.rememberAutoFallback(network, null)
         }
-        val shared = candidates.mapValues { (_, settings) -> sharedEdgesAsync(settings) }
+
+        val candidates = AUTO_CANDIDATES.associateWith { tuned(base.copy(protocol = it)) }
         val now = System.currentTimeMillis()
         val stalledAt = candidates.mapValues { (_, settings) -> cache.stalledAt(cacheKey(settings)) }
             .filterValues { StallMemory.isRecent(it, now) }
-        val stalled = stalledAt.keys
-        if (stalled.isNotEmpty()) {
-            val names = stalledAt.entries.sortedBy { it.value }.joinToString { it.key.displayName }
-            log.info("[*] automatic: $names stalled on this network lately, trying ${if (stalled.size > 1) "them" else "it"} last")
-        }
+        val lastWin = cache.recallAuto(network)
+            ?.takeIf { (protocol, edge) -> protocol in candidates && protocol !in stalledAt && edge.socket !in slowEdges }
+        val shared = candidates.mapValues { (_, settings) -> sharedEdgesAsync(settings) }
+        val psiphon = direct[Protocol.Psiphon]?.takeIf { it.isAvailable }
+        (psiphon as? PsiphonDirect)?.country = ""
+        val route = finder.find(
+            RouteSearch(
+                wanted = candidates.values.toList(),
+                known = listOfNotNull(lastWin).map { (protocol, edge) -> candidates.getValue(protocol) to edge },
+                alsoKnown = {
+                    StallMemory.stalledLast(fastestKnown(candidates, shared.mapValues { it.value.await() }), stalledAt) { it.first }
+                        .groupBy { (protocol, _) -> protocol.transport }
+                        .flatMap { (_, edges) -> edges.take(MAX_KNOWN_TRIES) }
+                        .map { (protocol, edge) -> candidates.getValue(protocol) to edge.endpoint }
+                },
+                standby = psiphon?.let { base.copy(protocol = Protocol.Psiphon) },
+                // It carried here while WARP did not: no sense in waiting.
+                standbyAfterMs = if (fallback == Protocol.Psiphon) 0 else STANDBY_AFTER_MS,
+                standbyGraceMs = STANDBY_GRACE_MS,
+                viaAuto = true,
+                excluded = { slowEdges.toSet() },
+            ),
+        )
+        if (route != null) return hold(route, host)
 
-        // Identities are opened one at a time: MASQUE and WireGuard keep
-        // theirs in sibling files the core writes on first use.
-        val identities = buildMap {
-            for ((protocol, settings) in candidates) {
-                when (val opened = identityFor(settings)) {
-                    is CoreResult.Ok -> put(protocol, opened.value)
-                    is CoreResult.Err -> log.warn("[-] ${protocol.displayName} identity: ${opened.message}")
-                }
-            }
-        }
-
-        val returning = returningToWarp
-        returningToWarp = false
-        // WARP did not carry on this network last time and something else
-        // did: that goes first, so a reconnect takes seconds, not a full scan.
-        // The session looks back at WARP every few minutes ([watchDirect]).
-        var triedFirst: Protocol? = null
-        if (!returning && cache.recallAutoFallback(network) == Protocol.Gool) {
-            log.info("[*] automatic: ${Protocol.Gool.displayName} carried best on this network last time, trying it first")
-            triedFirst = Protocol.Gool
-            tryGool(base, host)?.let { return it }
-            cache.rememberAutoFallback(network, null)
-        }
-        if (!returning) {
-            cache.recallAutoFallback(network)
-                // V2Ray belongs to its own tab; Automatic never connects with it.
-                ?.takeIf { protocol -> !protocol.isV2Ray && direct[protocol]?.let { it.isAvailable && it.isReady } == true }
-                ?.let { protocol ->
-                    log.info("[*] automatic: ${protocol.displayName} carried on this network last time, trying it first")
-                    triedFirst = protocol
-                    val outcome = runDirect(base.copy(protocol = protocol), host, viaAuto = true)
-                    if (outcome.connected) return outcome
-                    log.warn("[-] ${outcome.reason}")
-                    cache.rememberAutoFallback(network, null)
-                }
-        }
-        // A network that drops everything for a moment — a stall, a handover —
-        // should not send the session to Psiphon, which is far slower: look
-        // once more before leaving Cloudflare. Coming back from Psiphon, only
-        // the known edges are tried, so a failed look costs seconds, not a scan.
-        val rounds = if (returning) 1 else AUTO_ROUNDS
-        // Protocols that answered but did not carry this attempt: the next
-        // look passes over them, so MASQUE is not hidden behind WireGuard.
-        val failed = mutableSetOf<Protocol>()
-        for (round in 1..rounds) {
-            if (round > 1) {
-                log.info("[*] automatic: nothing answered; looking once more before leaving Cloudflare")
-                delay(AUTO_RECHECK_MS)
-            }
-            findWarp(base, host, candidates, shared, identities, stalledAt, scan = !returning, round = round, failed = failed)?.let { outcome ->
-                if (outcome.connected) warpReturnMs = WARP_RETURN_MS
-                return outcome
-            }
-            // WireGuard and MASQUE did not carry well; warp in warp hides
-            // WireGuard inside WireGuard and often gets through where they
-            // stall (4 MB/s against H2's 140 KB/s, MCI by day, 2026-12-09).
-            if (round == 1 && !returning && triedFirst != Protocol.Gool) {
-                tryGool(base, host)?.let { outcome ->
-                    if (outcome.connected) warpReturnMs = WARP_RETURN_MS
-                    return outcome
-                }
-            }
-            // Everything that carried was slow: the fastest of them, now.
-            settleForSlow(host)?.let { outcome ->
-                if (outcome.connected) warpReturnMs = WARP_RETURN_MS
-                return outcome
-            }
-        }
-        if (returning) {
-            warpReturnMs = (warpReturnMs * 2).coerceAtMost(MAX_WARP_RETURN_MS)
-            log.info("[*] automatic: WARP still does not carry here, back to the fallback")
-        }
-
-        // Cloudflare is out of reach on this network: try the tunnels
-        // that do not go through it. Warp in warp is left to whoever
-        // picks it by hand.
-        for (protocol in AUTO_FALLBACK) {
-            if (protocol == triedFirst) continue
-            val tunnel = direct[protocol]
-            if (tunnel?.isAvailable != true) continue
-            log.info("[*] automatic: nothing answered on MASQUE or WireGuard, trying ${protocol.displayName}")
-            val outcome = runDirect(base.copy(protocol = protocol), host, viaAuto = true)
-            if (outcome.connected) return outcome
-            log.warn("[-] ${outcome.reason}")
+        // Warp in warp hides WireGuard inside WireGuard and often gets
+        // through where both alone stall.
+        val gool = openGool(base, MANAGED_STARTUP_MS)
+        gool.route?.let { return hold(it, host) }
+        log.warn("[-] ${gool.reason}")
+        if (direct[Protocol.Tor]?.isAvailable == true) {
+            log.info("[*] automatic: nothing else answered, trying ${Protocol.Tor.displayName}")
+            return runDirect(base.copy(protocol = Protocol.Tor), host, viaAuto = true)
         }
         return Outcome("automatic: nothing answered on MASQUE, WireGuard, Psiphon or Tor")
     }
 
-    /**
-     * One look for a WARP edge: the known ones first, then, when [scan] is
-     * set, a scan of every protocol. Returns the session's outcome once a
-     * tunnel was opened, or null when nothing answered.
-     */
-    private suspend fun findWarp(
-        base: WarpSettings,
-        host: TunnelHost,
-        candidates: Map<Protocol, WarpSettings>,
-        shared: Map<Protocol, Deferred<List<SharedEdge>>>,
-        identities: Map<Protocol, Identity>,
-        stalledAt: Map<Protocol, Long>,
-        scan: Boolean,
-        round: Int = 1,
-        failed: MutableSet<Protocol> = mutableSetOf(),
-    ): Outcome? {
-        val stalled = stalledAt.keys
-        val failedEdges = mutableSetOf<String>()
-        // The user waits on this: a known edge that carries ends the search at
-        // once. Protocols not measured here yet are measured by the sessions
-        // that use them, never ahead of the connection.
-        suspend fun tryKnownEdges(): Outcome? {
-            val known = StallMemory.stalledLast(
-                fastestKnown(candidates, shared.mapValues { it.value.await() })
-                    .filter { (protocol, edge) -> protocol in identities && edge.endpoint.socket !in failedEdges },
-                stalledAt,
-            ) { it.first }.sortedWith(
-                compareBy<Pair<Protocol, SharedEdge>> { (protocol, _) -> protocol in stalled }
-                    .thenByDescending { (protocol, _) -> expectedKbps(protocol) },
-            )
-            if (known.isNotEmpty()) log.info("[*] automatic: ${known.size} edge(s) known to be fast here, fastest first")
-            for ((protocol, edge) in known.take(MAX_KNOWN_TRIES)) {
-                val settings = candidates.getValue(protocol)
-                core.applyEnvironment(settings)
-                autoHasMore = true
-                val outcome = tryRemembered(identities.getValue(protocol), edge.endpoint, settings, host, viaAuto = true)
-                autoHasMore = false
-                if (outcome.rotate) log.info("[*] ${outcome.reason}")
-                if (outcome.connected) return outcome
-            }
-            return null
+    /** Warp in warp for Automatic: run by the core on its own. */
+    private suspend fun openGool(base: WarpSettings, startupMs: Long, portOffset: Int = 0): RouteFinder.Opened {
+        val settings = tuned(base.copy(protocol = Protocol.Gool)).let {
+            it.copy(socksPort = RouteFinder.freePort(it.socksPort + portOffset))
         }
-        // What carried Automatic on this network last time, given as long as
-        // a manual connection would get: on a slow line an H2 handshake
-        // outlasts the short look the other known edges get, and without
-        // this Automatic forgot every time what worked and scanned again.
-        // Only while nothing measured lately beats it clearly: what carried
-        // last time is not what carries best at this hour.
-        val fastestNow = identities.keys.filter { it !in failed && it !in stalled }
-            .maxByOrNull { expectedKbps(it) }
-        val lastWin = cache.recallAuto(network)?.takeIf { (protocol, edge) ->
-            protocol in identities && protocol !in failed && edge.socket !in slowEdges &&
-                (fastestNow == null || protocol == fastestNow || expectedKbps(protocol) * 5 >= expectedKbps(fastestNow) * 4)
-        }
-        if (lastWin == null && fastestNow != null) {
-            cache.recallAuto(network)?.first?.takeIf { it != fastestNow }?.let { previous ->
-                log.info(
-                    "[*] automatic: ${fastestNow.displayName} has carried more here lately " +
-                        "(${expectedKbps(fastestNow)} KB/s against ${expectedKbps(previous)} KB/s for ${previous.displayName})",
-                )
-            }
-        }
-        suspend fun tryLastWin(): Outcome? {
-            val (protocol, edge) = lastWin ?: return null
-            val settings = candidates.getValue(protocol)
-            log.info("[*] automatic: ${protocol.displayName} carried here last time; its edge ${edge.socket} first")
-            core.applyEnvironment(settings)
-            // Too slow for video, it hands over to the rest; if nothing
-            // better carries, the slow ones are compared at the end ([settleForSlow]).
-            autoHasMore = true
-            val outcome = try {
-                runTunnel(identities.getValue(protocol), edge, settings, host, REMEMBERED_STARTUP_MS, viaAuto = true)
-            } finally {
-                autoHasMore = false
-            }
-            if (outcome.connected || outcome.refresh) return outcome
-            if (outcome.rotate) log.info("[*] ${outcome.reason}") else log.warn("[-] automatic: ${edge.socket} did not come back (${outcome.reason})")
-            failedEdges += edge.socket
-            return null
-        }
-        if (base.pinnedPeer.isBlank()) {
-            tryLastWin()?.let { return it }
-            tryKnownEdges()?.let { return it }
-            if (scan) cache.forgetAuto(network)
-        }
-        if (!scan) return null
-
-        log.info("[*] automatic: scanning every protocol")
-        carryOver = null
-        val found = ConcurrentHashMap<Protocol, Endpoint>()
-        // Protocols whose scan finished without an edge, as opposed to ones cut short.
-        val refused = ConcurrentHashMap.newKeySet<Protocol>()
-        // A slow line needs longer to find a MASQUE edge than the first look
-        // gives it; the second look waits as long as a manual connection would.
-        val laneMs = if (round > 1) AUTO_SLOW_LANE_MS else AUTO_LANE_MS
-        // The first answer wins after a short grace; the second look, on a
-        // slow line, lets MASQUE finish its turn.
-        val graceMs = if (round > 1) laneMs else AUTO_GRACE_MS
-        show(ConnectionState.Scanning(Protocol.Auto, ScanProgress(ScanProgress.Phase.Probing)))
-
-        suspend fun ping(protocol: Protocol) {
-            val identity = identities[protocol] ?: return
-            val settings = candidates.getValue(protocol)
-            if (protocol.transport == "masque") core.applyEnvironment(settings)
-            when (val scanned = core.scan(identity, settings, slowEdges.toSet(), onRunnersUp = { pool(settings, it) }) {}) {
-                is CoreResult.Ok -> {
-                    found[protocol] = scanned.value
-                    noteReach(protocol, scanned.value.rttMs)
-                    log.info("[+] ${protocol.displayName} answered in ${scanned.value.rttMs}ms")
-                }
-                is CoreResult.Err -> {
-                    refused += protocol
-                    noteReach(protocol, NO_ANSWER)
-                    log.warn("[-] ${protocol.displayName}: ${scanned.message}")
-                }
-            }
-        }
-
-        coroutineScope {
-            // The two MASQUE carriers cannot scan side by side — the core reads
-            // HTTP/2 or HTTP/3 from one process-wide variable — so they take
-            // turns, each with a bounded slot, while WireGuard runs beside them.
-            val lanes = listOf(
-                launch {
-                    // H2 is what gets through most here and its handshake is the
-                    // slowest: it gets as long as a manual scan from the first look.
-                    withTimeoutOrNull(AUTO_SLOW_LANE_MS) { ping(Protocol.MasqueH2) }
-                    if (found[Protocol.MasqueH2] == null) withTimeoutOrNull(laneMs) { ping(Protocol.MasqueH3) }
-                },
-                // HTTP/2 counts only when its scan completes a handshake: a TCP
-                // connect to 443 also succeeds where the tunnel is then dropped,
-                // and Automatic would keep opening a tunnel that never comes up.
-                launch { ping(Protocol.WireGuard) },
-            )
-            val all = launch { lanes.joinAll() }
-            withTimeoutOrNull(AUTO_SLOW_LANE_MS + laneMs + AUTO_GRACE_MS) {
-                while (all.isActive) {
-                    // Something answered: give the rest a moment to beat it.
-                    // A WireGuard answer alone does not cut MASQUE's look short:
-                    // its handshake gets through on networks that then drop its
-                    // traffic, and cutting H2 off for it left nothing that carries.
-                    val decisive = found.keys.any { it != Protocol.WireGuard } ||
-                        (found.containsKey(Protocol.WireGuard) && lastWin?.first == Protocol.WireGuard)
-                    if (decisive) {
-                        withTimeoutOrNull(graceMs) { all.join() }
-                        break
-                    }
-                    delay(100)
-                }
-            }
-            all.cancel()
-            lanes.forEach { it.cancel() }
-        }
-
-        // WireGuard carries the most once warm, so it goes first whenever it
-        // answered; the rest follow, quickest first, stalled ones last. An
-        // answer to the scan does not mean the tunnel gets through (some
-        // networks let WireGuard's handshake by and drop its traffic), so a
-        // protocol that does not come up hands over to the next one found,
-        // and is marked so the next round tries it last.
-        val ranked = found.entries.sortedWith(
-            compareBy<Map.Entry<Protocol, Endpoint>> { it.key in stalled }
-                // What carried most here lately first; last time's choice breaks ties.
-                .thenByDescending { if (it.key in stalled) 0L else expectedKbps(it.key) }
-                .thenBy { it.key != lastWin?.first }
-                .thenBy { if (it.key in stalled) stalledAt[it.key] ?: 0L else it.value.rttMs },
-        ).map { it.key to it.value }.filter { (protocol, _) -> protocol !in failed }
-        if (ranked.isEmpty()) {
-            return null
-        }
-        // A scan that ran to its end without an edge counts as measured, for
-        // a while, so it does not hold later connections back from the known
-        // edges. One cut short by the clock says nothing and is not held against it.
-        for (protocol in refused - found.keys) {
-            if (tuner.speedOf(network, protocol) == null) {
-                val missed = candidates.getValue(protocol)
-                tuner.record(network, protocol, Recipe(missed.effectiveNoize, missed.masqueMtu, missed.fragmentEnabled), 0)
-            }
-        }
-        for ((index, entry) in ranked.withIndex()) {
-            val (protocol, endpoint) = entry
-            val chosen = candidates.getValue(protocol)
-            log.good("[+] automatic: ${protocol.displayName} chosen (${endpoint.rttMs}ms)")
-            core.applyEnvironment(chosen)
-            autoHasMore = index < ranked.lastIndex
-            val outcome = try {
-                // The last edge found gets as long as a manual connection
-                // would: on a slow line an H2 handshake outlasts the short
-                // look, and cutting it off left Automatic reconnecting forever.
-                val startup = if (autoHasMore) AUTO_TUNNEL_STARTUP_MS else AUTO_LAST_TUNNEL_STARTUP_MS
-                runTunnel(identities.getValue(protocol), endpoint, chosen, host, startup, viaAuto = true)
-            } finally {
-                autoHasMore = false
-            }
-            // Slow, with others found: compare the next one before settling.
-            if (outcome.rotate) {
-                log.info("[*] ${outcome.reason}")
-                continue
-            }
-            if (outcome.connected || outcome.refresh) return outcome
-            log.warn("[-] automatic: ${protocol.displayName} answered but did not carry (${outcome.reason}), trying the next")
-            cache.markStalled(cacheKey(chosen), System.currentTimeMillis())
-            tuner.record(network, protocol, Recipe(chosen.effectiveNoize, chosen.masqueMtu, chosen.fragmentEnabled), 0)
-            failed += protocol
-        }
-        // Every protocol found failed to carry: the next look, or the
-        // fallback, takes over instead of a reconnect from the top.
-        return null
+        core.applyEnvironment(settings)
+        log.info("[*] automatic: trying ${Protocol.Gool.displayName}")
+        return finder.openManaged(settings, identityDir.absolutePath, startupMs, viaAuto = true)
+            .also { if (it.route == null) noteNativeExitFailed(settings) }
     }
 
     /**
@@ -946,223 +634,111 @@ class WarpEngine(
         }.orEmpty()
     }
 
-    /**
-     * Tries the edges known to carry traffic well on this operator before
-     * any scan: this phone's last good one, then the fastest others shared.
-     * TCP edges are knocked on together first, so dead ones cost nothing.
-     * Returns null when none of them came up.
-     */
-    private suspend fun tryKnown(
-        identity: Identity,
-        settings: WarpSettings,
-        shared: List<SharedEdge>,
-        host: TunnelHost,
-        viaAuto: Boolean,
-    ): Outcome? {
-        val key = cacheKey(settings)
-        val pooled = cache.pool(key).count { it.measured }
-        val known = (ranked(settings, shared).map { it.endpoint } + listOfNotNull(cache.recall(key)))
-            .distinctBy { it.socket }
-            .filter { it.socket !in slowEdges }
-        if (known.isEmpty()) return null
-        log.info("[*] ${known.size} known edge(s): $pooled measured on this phone, ${shared.size} shared by others")
-        val reachable = if (settings.protocol.isTcp) EdgeReach.reachable(known) else known
-        for (edge in reachable.take(MAX_KNOWN_TRIES)) {
-            val outcome = tryRemembered(identity, edge, settings, host, viaAuto)
-            if (outcome.connected) return outcome
-        }
-        cache.forget(key)
-        return null
-    }
-
-    /**
-     * Opens a tunnel straight to an edge that worked recently, skipping the
-     * scan, but gives it only [REMEMBERED_STARTUP_MS] to come up. A dead edge
-     * costs a few seconds instead of a full tunnel timeout.
-     */
-    private suspend fun tryRemembered(
-        identity: Identity,
-        endpoint: Endpoint,
-        settings: WarpSettings,
-        host: TunnelHost,
-        viaAuto: Boolean,
-    ): Outcome {
-        log.info("[*] trying the last good ${settings.protocol.displayName} edge ${endpoint.socket} first")
-        val startup = if (viaAuto) AUTO_REMEMBERED_STARTUP_MS else REMEMBERED_STARTUP_MS
-        val outcome = runTunnel(identity, endpoint, settings, host, startup, viaAuto)
-        // Kept in the pool, as the desktop does: an H2 handshake on a slow
-        // line can outlast one look, and dropping the edge for that left the
-        // next connection with nothing known and a full scan to sit through.
-        // Edges that refuse the tunnel or carry nothing are dropped where
-        // that is found out.
-        if (!outcome.connected && !outcome.rotate) {
-            log.warn("[-] ${endpoint.socket} did not come back (${outcome.reason}), trying the next")
-        }
-        return outcome
-    }
-
-    private suspend fun runTunnel(
-        identity: Identity,
-        endpoint: Endpoint,
-        settings: WarpSettings,
-        host: TunnelHost,
-        startupMs: Long = TUNNEL_STARTUP_MS,
-        viaAuto: Boolean = false,
-    ): Outcome {
-        // A handshake made through Psiphon abroad waits for Psiphon first.
-        val budget = if (NativeExit.handoff(settings) != null) maxOf(startupMs, HANDOFF_STARTUP_MS) else startupMs
-        val outcome = openTunnel(identity, endpoint, settings, host, budget, viaAuto)
-        noteNativeExit(settings, outcome)
-        // The edge answered and then nothing came through: counted against
-        // this disguise on this network, so the next try steps it up.
-        if (!outcome.connected && !outcome.rotate && !REFUSED.containsMatchIn(outcome.reason)) {
-            tuner.record(network, settings.protocol, Recipe(settings.effectiveNoize, settings.masqueMtu, settings.fragmentEnabled), 0)
-        }
-        // An edge that refuses the tunnel outright (an H2 edge that answers
-        // CONNECT-IP with an error status) will refuse it again; scans skip it.
-        if (!outcome.connected && REFUSED.containsMatchIn(outcome.reason)) {
-            log.warn("[-] ${endpoint.socket} refused the tunnel; leaving it out")
-            slowEdges += endpoint.socket
-            cache.dropFromPool(cacheKey(settings), endpoint.socket)
-        }
-        return outcome
-    }
-
-    private suspend fun openTunnel(
-        identity: Identity,
-        endpoint: Endpoint,
-        settings: WarpSettings,
-        host: TunnelHost,
-        startupMs: Long,
-        viaAuto: Boolean,
-    ): Outcome {
-        show(ConnectionState.Connecting(settings.protocol, endpoint, viaAuto))
-        log.info("[*] opening ${settings.protocol.displayName} tunnel to ${endpoint.socket}")
-
-        val job = when (val started = core.startTunnel(identity, endpoint, settings)) {
-            is CoreResult.Ok -> started.value
-            is CoreResult.Err -> return Outcome("tunnel: ${started.message}")
-        }
-
-        try {
-            // Wait for the core's proxy to accept connections rather than for
-            // a fixed moment: tun2socks started against a listener that is not
-            // up yet gives a tunnel that reports success and carries nothing.
-            core.awaitProxyReady(job, settings, startupMs)?.let { reason ->
-                return Outcome("tunnel: $reason")
-            }
-
-            val packet = if (CorePayloads.packetMode(settings)) {
-                PacketPath(identity.ipv4, identity.ipv6) { fd -> core.attachTun(job, fd) }
-            } else {
-                null
-            }
-            return holdConnected(job, endpoint, settings, host, viaAuto, packet)
-        } finally {
-            withContext(NonCancellable) {
-                core.stopTunnel(job)
-                core.awaitProxyClosed(settings, PORT_RELEASE_MS)
-            }
-        }
-    }
-
-    private suspend fun runManaged(settings: WarpSettings, host: TunnelHost, viaAuto: Boolean = false): Outcome =
-        runManagedOnce(settings, host, viaAuto).also { noteNativeExit(settings, it) }
-
     /** After the core failed to reach the exit country by itself, the rest of the session uses Psiphon. */
-    private fun noteNativeExit(settings: WarpSettings, outcome: Outcome) {
-        if (outcome.connected || !NativeExit.covers(settings) || nativeExitFailed) return
+    private fun noteNativeExitFailed(settings: WarpSettings) {
+        if (!NativeExit.covers(settings) || nativeExitFailed) return
         nativeExitFailed = true
         log.warn("[-] ${settings.protocol.displayName} could not exit in ${settings.exitCountry} by itself; Psiphon carries the exit from here")
     }
 
-    private suspend fun runManagedOnce(settings: WarpSettings, host: TunnelHost, viaAuto: Boolean): Outcome {
-        show(ConnectionState.Connecting(settings.protocol, null, viaAuto))
+    private suspend fun runManaged(settings: WarpSettings, host: TunnelHost): Outcome {
+        show(ConnectionState.Connecting(settings.protocol, null))
+        core.applyEnvironment(settings)
         log.info("[*] handing the double hop to the core")
-
         if (!core.awaitProxyClosed(settings, PORT_RELEASE_MS)) {
             log.warn("[-] the previous session is still holding 127.0.0.1:${settings.socksPort}")
         }
-
-        val job = when (val started = core.startManaged(settings, identityDir.absolutePath)) {
-            is CoreResult.Ok -> started.value
-            is CoreResult.Err -> return Outcome("core: ${started.message}")
+        val opened = finder.openManaged(settings, identityDir.absolutePath, MANAGED_STARTUP_MS, viaAuto = false)
+        val route = opened.route
+        if (route == null) {
+            noteNativeExitFailed(settings)
+            return Outcome(opened.reason)
         }
-
-        try {
-            core.awaitProxyReady(job, settings, MANAGED_STARTUP_MS)?.let { reason ->
-                return Outcome("core: $reason")
-            }
-            if (viaAuto) judgeManaged(settings)?.let { return Outcome(it) }
-            return holdConnected(job, null, settings, host, viaAuto)
-        } finally {
-            // Wait for the listener to actually go, so the next attempt scans
-            // instead of finding this session's proxy still up and calling it
-            // a connection.
-            withContext(NonCancellable) {
-                core.stopTunnel(job)
-                core.awaitProxyClosed(settings, PORT_RELEASE_MS)
-            }
-        }
+        return hold(route, host)
     }
 
-    /**
-     * Runs Psiphon or Tor: starts its client on the session's port, hands the
-     * device to it, and watches it. Names are resolved at the far end
-     * (neither carries UDP), and there is no edge to judge or remember.
-     */
     /** The region Psiphon is asked to leave from: the home screen's pick, when Psiphon was chosen by hand. */
     internal fun psiphonRegion(settings: WarpSettings, viaAuto: Boolean): String =
         if (!viaAuto && settings.protocol == Protocol.Psiphon && settings.regionUnlock) settings.exitCountry else ""
 
+    /**
+     * Runs Psiphon, Tor or a V2Ray config on its own: starts its client on
+     * the session's port, hands the device to it, and watches it.
+     */
     private suspend fun runDirect(settings: WarpSettings, host: TunnelHost, viaAuto: Boolean = false): Outcome {
         val protocol = settings.protocol
-        val tunnel = direct[protocol]?.takeIf { it.isAvailable }
-            ?: return Outcome("${protocol.displayName} is not in this build")
         // Psiphon chosen by hand leaves from the region picked on the home screen.
-        (tunnel as? PsiphonDirect)?.country = psiphonRegion(settings, viaAuto)
+        (direct[protocol] as? PsiphonDirect)?.country = psiphonRegion(settings, viaAuto)
+        core.applyEnvironment(settings)
         show(ConnectionState.Connecting(protocol, null, viaAuto))
         val startup = when (protocol) {
             Protocol.Tor -> TOR_STARTUP_MS
-            Protocol.Configs -> if (viaAuto) CONFIGS_AUTO_STARTUP_MS else CONFIGS_STARTUP_MS
+            Protocol.Configs -> CONFIGS_STARTUP_MS
+            Protocol.Dns -> DNS_STARTUP_MS
             else -> PSIPHON_STARTUP_MS
         }
-        // Closed however this ends, a disconnect while it is still starting
-        // included: a client left running would hold the port and the line.
-        return try {
-            tunnel.open(settings.socksPort, startup)?.let { reason ->
-                return Outcome("${tunnel.name}: $reason")
+        val opened = finder.openDirect(settings, startup, directReachMs(protocol), viaAuto)
+        return opened.route?.let { hold(it, host) } ?: Outcome(opened.reason)
+    }
+
+    /** The tunnel that takes over once the running one has ended; see [improve]. */
+    @Volatile private var nextRoute: Route? = null
+
+    private fun takeNextRoute(): Route? = nextRoute.also { nextRoute = null }
+
+    /**
+     * Puts the device on [route] until it ends, then closes it. When another
+     * is ready to take over, the old one stays up until the device has moved.
+     */
+    private suspend fun hold(route: Route, host: TunnelHost): Outcome = try {
+        if (route.tunnel != null) holdDirect(route, route.tunnel, host) else holdConnected(route, host)
+    } finally {
+        if (nextRoute != null) {
+            scope.launch {
+                delay(OLD_ROUTE_LINGER_MS)
+                finder.close(route)
             }
-            // Up is not the same as carrying: Psiphon reports a tunnel the
-            // moment it has one, even to a server that then passes nothing.
-            if (!reachesWithin(settings.socksPort, directReachMs(protocol))) {
-                return Outcome("${tunnel.name} came up but nothing outside answered through it")
-            }
-            holdDirect(tunnel, settings, host, viaAuto)
-        } finally {
-            withContext(NonCancellable) { tunnel.close() }
+        } else {
+            withContext(NonCancellable) { finder.close(route) }
         }
     }
 
-    private suspend fun holdDirect(
-        tunnel: DirectTunnel,
-        settings: WarpSettings,
-        host: TunnelHost,
-        viaAuto: Boolean,
-    ): Outcome = coroutineScope {
+    private suspend fun holdDirect(route: Route, tunnel: DirectTunnel, host: TunnelHost): Outcome = coroutineScope {
+        val settings = route.settings
+        baseline = 0
         val carry = carryOver
         carryOver = null
+        // Names are resolved at the far end: none of these carries UDP.
         val mode = carry?.let { host.onTunnelSwapped(settings, mappedDns = true) }
             ?: host.onTunnelUp(settings, mappedDns = true)
         val since = carry?.sinceMillis ?: System.currentTimeMillis()
-        val connected = ConnectionState.Connected(settings.protocol, null, since, mode, viaAuto, settings.socksPort)
+        val connected = ConnectionState.Connected(settings.protocol, null, since, mode, route.viaAuto, settings.socksPort)
         _state.value = connected
         launch { reportExit(connected) }
-        if (settings.protocol != Protocol.Configs) launch { warmConfigs(settings.socksPort) }
+        // The lists are far too heavy for a tunnel inside DNS.
+        if (settings.protocol != Protocol.Configs && settings.protocol != Protocol.Dns) launch { warmConfigs(settings.socksPort) }
         log.good("[+] connected through ${tunnel.name}")
         log.info("[*] SOCKS5 listening on 127.0.0.1:${settings.socksPort}")
-        if (viaAuto) cache.rememberAutoFallback(network, settings.protocol)
-        watchDirect(tunnel, settings, since, viaAuto)
+        if (route.viaAuto) {
+            cache.rememberAutoFallback(network, settings.protocol)
+            launch { returnToWarp(route) }
+        }
+        watchDirect(tunnel, settings, since).also { coroutineContext.cancelChildren() }
+    }
+
+    /**
+     * Psiphon and Tor are the fallback, not the goal: WARP is looked for
+     * beside them, and the session moves only once a WARP tunnel is up and
+     * carries at least as much.
+     */
+    private suspend fun returnToWarp(route: Route) {
+        delay(FIRST_WARP_LOOK_MS)
+        baseline = ThroughputProbe.measure(route.settings.socksPort, JUDGE_BYTES, JUDGE_WINDOW_MS)?.kbps ?: 0
+        while (true) {
+            if (improve(route)) return
+            delay(warpReturnMs)
+            warpReturnMs = (warpReturnMs * 2).coerceAtMost(MAX_WARP_RETURN_MS)
+        }
     }
 
     /**
@@ -1173,46 +749,29 @@ class WarpEngine(
     private suspend fun warmConfigs(socksPort: Int) {
         delay(CONFIGS_WARM_DELAY_MS)
         while (true) {
+            runCatching { direct[Protocol.Dns]?.warm(socksPort) }
             runCatching { direct[Protocol.Configs]?.warm(socksPort) }
             delay(CONFIGS_WARM_EVERY_MS)
         }
     }
 
-    /** Watches a running Psiphon or Tor until it stops carrying traffic. */
-    private suspend fun watchDirect(tunnel: DirectTunnel, settings: WarpSettings, since: Long, viaAuto: Boolean): Outcome {
+    /** Watches a running Psiphon or Tor until it stops carrying traffic, or another tunnel is ready. */
+    private suspend fun watchDirect(tunnel: DirectTunnel, settings: WarpSettings, since: Long): Outcome {
         var misses = 0
         var nextProbe = SystemClock.elapsedRealtime() + DIRECT_PROBE_MS
-        var nextWarpLook = SystemClock.elapsedRealtime() + warpReturnMs
         while (true) {
             delay(POLL_MS)
             val heldMs = System.currentTimeMillis() - since
+            nextRoute?.let { return movingTo(it, since) }
             if (tunnel.health == PsiphonRelay.Health.Stopped) {
                 return Outcome("${tunnel.name} stopped", connectedForMs = heldMs, connected = true)
             }
-            // Psiphon and Tor are the fallback, not the goal: once a known
-            // WARP edge answers again, Automatic goes back to it.
-            if (viaAuto && SystemClock.elapsedRealtime() >= nextWarpLook) {
-                nextWarpLook = SystemClock.elapsedRealtime() + warpReturnMs
-                if (warpAnswers(settings)) {
-                    returningToWarp = true
-                    // Swapped under the same capture, like a refresh: apps keep
-                    // the VPN, and if WARP does not come up the fallback does.
-                    carryOver = CarryOver(since)
-                    return Outcome(
-                        "a WARP edge answers again; leaving ${tunnel.name} for it",
-                        connectedForMs = heldMs,
-                        connected = true,
-                        refresh = true,
-                    )
-                }
-            }
-            if (SystemClock.elapsedRealtime() < nextProbe) continue
+            // DNS is slow enough to miss a test while still carrying; its client ends when no server answers any more.
+            if (settings.protocol == Protocol.Dns || SystemClock.elapsedRealtime() < nextProbe) continue
             nextProbe = SystemClock.elapsedRealtime() + DIRECT_PROBE_MS
             // Traffic still arriving means it is alive; a test connection
             // under load could only time out and blame it.
-            // Real data from outside, not just a granted CONNECT; Tor's slow
-            // circuits only have to grant one.
-            if (traffic.moved() || directCarries(settings)) {
+            if (traffic.moved() || core.carries(settings.socksPort)) {
                 misses = 0
                 continue
             }
@@ -1228,57 +787,32 @@ class WarpEngine(
         }
     }
 
-    private suspend fun directCarries(settings: WarpSettings): Boolean =
-        if (settings.protocol == Protocol.Tor) {
-            core.carries(settings.socksPort)
-        } else {
-            withContext(Dispatchers.IO) { SocksProbe.reaches(settings.socksPort) }
-        }
-
-    /** Whether real data comes back through [port] before [withinMs] runs out. */
-    private suspend fun reachesWithin(port: Int, withinMs: Long): Boolean {
-        val deadline = SystemClock.elapsedRealtime() + withinMs
-        while (SystemClock.elapsedRealtime() < deadline) {
-            if (withContext(Dispatchers.IO) { SocksProbe.reaches(port) }) return true
-            delay(REACH_RETRY_MS)
-        }
-        return false
+    /** Ends the running session in favour of [next], which is already up. */
+    private fun movingTo(next: Route, since: Long): Outcome {
+        carryOver = CarryOver(since)
+        val name = next.settings.protocol.displayName
+        return Outcome(
+            "moving to $name${next.endpoint?.let { " ${it.socket}" }.orEmpty()} under the same capture",
+            connectedForMs = System.currentTimeMillis() - since,
+            connected = true,
+            refresh = true,
+        )
     }
 
-    /**
-     * Whether a known MASQUE edge accepts a connection again. The app's own
-     * sockets bypass the VPN, so this knocks on the edge over the bare line.
-     */
-    private suspend fun warpAnswers(settings: WarpSettings): Boolean {
-        val now = System.currentTimeMillis()
-        val edges = AUTO_CANDIDATES.filter { it.isTcp }.flatMap { protocol ->
-            val candidate = settings.copy(protocol = protocol)
-            if (StallMemory.isRecent(cache.stalledAt(cacheKey(candidate)), now)) return@flatMap emptyList()
-            ranked(candidate, emptyList()).map { it.endpoint } + listOfNotNull(cache.recall(cacheKey(candidate)))
-        }.distinctBy { it.socket }.filter { it.socket !in slowEdges }.take(WARP_LOOK_EDGES)
-        if (edges.isEmpty()) return false
-        return EdgeReach.reachable(edges).isNotEmpty()
-    }
-
-    /** Marks the session up, captures traffic, and watches the job until it ends. */
-    private suspend fun holdConnected(
-        job: JobHandle,
-        endpoint: Endpoint?,
-        settings: WarpSettings,
-        host: TunnelHost,
-        viaAuto: Boolean = false,
-        packet: PacketPath? = null,
-    ): Outcome = coroutineScope {
-        // Speed is checked before the device is handed over, so a slow edge
-        // is swapped while the button still says connecting — the person
-        // never sees a connection drop and come back.
+    /** Captures traffic into the open route and watches it until it ends. */
+    private suspend fun holdConnected(route: Route, host: TunnelHost): Outcome = coroutineScope {
+        val settings = route.settings
+        val endpoint = route.endpoint
+        val viaAuto = route.viaAuto
+        val job = route.job ?: return@coroutineScope Outcome("the tunnel has no job")
+        baseline = 0
+        // It carried real data, so it is worth coming back to even if
+        // Psiphon does not come up behind it.
         if (endpoint != null) {
-            judge(settings, endpoint, viaAuto)?.let { verdict ->
-                return@coroutineScope Outcome(verdict.reason, rotate = !verdict.dead)
-            }
-            // It carried real data, so it is worth coming back to even if
-            // Psiphon does not come up behind it.
             remember(settings, endpoint, viaAuto)
+            warpReturnMs = WARP_RETURN_MS
+        } else if (viaAuto) {
+            cache.rememberAutoFallback(network, settings.protocol)
         }
         val relayPort = when (val relay = startRelay(settings, endpoint, viaAuto)) {
             is RelayStart.Off -> null
@@ -1287,49 +821,28 @@ class WarpEngine(
         }
         try {
             val carried = if (relayPort != null) settings.copy(socksPort = relayPort) else settings
+            val packet = route.identity?.takeIf { relayPort == null && CorePayloads.packetMode(settings) }
+                ?.let { identity -> PacketPath(identity.ipv4, identity.ipv6) { fd -> core.attachTun(job, fd) } }
             val carry = carryOver
             carryOver = null
-            val direct = packet.takeIf { relayPort == null }
-            val mode = carry?.let { host.onTunnelSwapped(carried, mappedDns = relayPort != null, direct) }
-                ?: host.onTunnelUp(carried, mappedDns = relayPort != null, direct)
+            val mode = carry?.let { host.onTunnelSwapped(carried, mappedDns = relayPort != null, packet) }
+                ?: host.onTunnelUp(carried, mappedDns = relayPort != null, packet)
             val since = carry?.sinceMillis ?: System.currentTimeMillis()
+            val startedAt = SystemClock.elapsedRealtime()
             val connected = ConnectionState.Connected(
                 settings.protocol, endpoint, since, mode, viaAuto, carried.socksPort, relayed = relayPort != null,
             )
             _state.value = connected
             launch { reportExit(connected) }
             launch { warmConfigs(carried.socksPort) }
-            if (endpoint != null && settings.pinnedPeer.isBlank() && scout != null) {
-                launch {
-                    scout.watch(
-                        settings, endpoint, network,
-                        avoid = { slowEdges.toSet() },
-                        pool = { tested -> cache.pool(cacheKey(tested)) },
-                        onMeasured = { tested, edge ->
-                            val key = cacheKey(tested)
-                            if (edge.kbps > 0) {
-                                tuner.record(network, tested.protocol, Recipe(tested.effectiveNoize, tested.masqueMtu, tested.fragmentEnabled), edge.kbps)
-                            }
-                            // Automatic should be on the best route at this hour,
-                            // not the first that was good enough.
-                            val current = baseline
-                            if (viaAuto && current > 0 && edge.kbps >= SWAP_MIN_KBPS && edge.kbps >= current * 3 / 2 + SWAP_MARGIN_KBPS) {
-                                betterRoute = tested.protocol to edge.endpoint
-                            }
-                            if (edge.kbps >= SLOW_KBPS) {
-                                cache.addToPool(key, listOf(edge))
-                                log.good(
-                                    "[+] scout: ${tested.protocol.displayName} ${edge.endpoint.socket} joins the pool " +
-                                        "(${edge.kbps} KB/s, ${cache.pool(key).count { it.measured }} measured)",
-                                )
-                            } else {
-                                cache.dropFromPool(key, edge.endpoint.socket)
-                            }
-                        },
-                        onFound = { tested, found -> pool(tested, found) },
-                    )
-                }
+            // Speed is measured with the person already online: waiting for
+            // it was most of what made connecting slow.
+            val movable = relayPort == null && canMove(settings)
+            launch {
+                settle(route)
+                if (movable) improveWhileSlow(route)
             }
+            if (endpoint != null && settings.pinnedPeer.isBlank() && scout != null) launch { runScout(scout, route, movable) }
 
             log.good("[+] connected${endpoint?.let { " via ${it.socket}" } ?: ""}")
             log.info("[*] SOCKS5 listening on 127.0.0.1:${carried.socksPort}")
@@ -1359,39 +872,25 @@ class WarpEngine(
                 },
                 log = log,
             )
-            // Only a measured edge on the tunnel's own exit can be judged; an
-            // unlocked session would have to bring Psiphon up again as well.
-            val guard = if (endpoint != null && relayPort == null && baseline > 0 && settings.pinnedPeer.isBlank()) {
-                SpeedGuard(
-                    baseline,
-                    now = SystemClock::elapsedRealtime,
-                    graceMs = if (settings.protocol.warmsUp) SpeedGuard.WARMUP_GRACE_MS else SpeedGuard.GRACE_MS,
-                )
-            } else {
-                null
-            }
+            var guard: SpeedGuard? = null
+            var rescue: Job? = null
+            var crawling: String? = null
             var polls = 0L
-            betterRoute = null
             while (true) {
                 delay(POLL_MS)
+                nextRoute?.let {
+                    coroutineContext.cancelChildren()
+                    return@coroutineScope movingTo(it, since)
+                }
                 val polled = core.pollJob(job)
-                betterRoute?.let { (protocol, edge) ->
-                    betterRoute = null
-                    if (seamlessAllowed()) {
-                        cache.rememberAuto(network, protocol, edge)
-                        log.good(
-                            "[+] automatic: ${protocol.displayName} ${edge.socket} carries far more than this " +
-                                "${settings.protocol.displayName} session ($baseline KB/s); moving to it under the same capture",
-                        )
-                        carryOver = CarryOver(since)
-                        coroutineContext.cancelChildren()
-                        return@coroutineScope Outcome(
-                            "moving to a faster route",
-                            connectedForMs = System.currentTimeMillis() - since,
-                            connected = true,
-                            refresh = true,
-                        )
-                    }
+                // Only a measured edge on the tunnel's own exit can be judged; an
+                // unlocked session would have to bring Psiphon up again as well.
+                if (guard == null && endpoint != null && relayPort == null && baseline > 0 && settings.pinnedPeer.isBlank()) {
+                    guard = SpeedGuard(
+                        baseline,
+                        now = SystemClock::elapsedRealtime,
+                        graceMs = if (settings.protocol.warmsUp) SpeedGuard.WARMUP_GRACE_MS else SpeedGuard.GRACE_MS,
+                    )
                 }
                 if (guard != null && polled !is JobState.Done) {
                     traffic.rxBytes()?.let(guard::feed)
@@ -1402,23 +901,25 @@ class WarpEngine(
                             log.info("[*] session: $average KB/s on average, bursts up to ${guard.bestBurstKbps()} KB/s")
                         }
                     }
-                    slowedDown(guard, settings, endpoint)?.let { reason ->
-                        // Throttled again soon after its last refresh: Automatic
-                        // tries another protocol first next time.
-                        if (viaAuto && refreshes.size >= 2) {
-                            cache.markStalled(cacheKey(settings), System.currentTimeMillis())
-                            cache.forgetAuto(network)
-                            log.warn("[-] automatic: ${settings.protocol.displayName} keeps slowing down here; trying another protocol")
+                    if (rescue?.isActive != true) slowedDown(guard, settings, endpoint)?.let { kbps ->
+                        // Slow, but working: what replaces it is found and
+                        // opened first. Only a session that all but stands
+                        // still is worth interrupting for a fresh tunnel.
+                        rescue = launch {
+                            val moved = movable && improve(route)
+                            if (!moved && kbps < StallMemory.STALL_KBPS) crawling = "the session slowed to $kbps KB/s; refreshing the tunnel"
                         }
-                        carryOver = CarryOver(since)
-                        coroutineContext.cancelChildren()
-                        return@coroutineScope Outcome(
-                            reason,
-                            connectedForMs = System.currentTimeMillis() - since,
-                            connected = true,
-                            refresh = true,
-                        )
                     }
+                }
+                crawling?.let { reason ->
+                    carryOver = CarryOver(since)
+                    coroutineContext.cancelChildren()
+                    return@coroutineScope Outcome(
+                        reason,
+                        connectedForMs = System.currentTimeMillis() - since,
+                        connected = true,
+                        refresh = true,
+                    )
                 }
                 val unhealthy = if (polled is JobState.Done) null else health.check()
                 if (polled is JobState.Done || unhealthy != null) {
@@ -1427,7 +928,8 @@ class WarpEngine(
                             polled.detail.takeIf { it.isNotEmpty() && it != "closed" } ?: "the core closed the tunnel"
                         else -> unhealthy ?: "the session stopped"
                     }
-                    val heldMs = System.currentTimeMillis() - since
+                    // This tunnel's own time, not the session's, which may have been through several.
+                    val heldMs = SystemClock.elapsedRealtime() - startedAt
                     // An edge whose tunnel dies within seconds is not one to
                     // hurry back to, and Automatic tries the other protocols
                     // first for a while instead of opening it again and again.
@@ -1439,19 +941,18 @@ class WarpEngine(
                         if (viaAuto) cache.markStalled(cacheKey(settings), System.currentTimeMillis())
                         log.warn("[-] ${settings.protocol.displayName} dropped ${heldMs / 1000}s in; trying others first")
                     }
-                    // A session that ran well and then dropped (the operator
-                    // reset the flow, the phone changed cells) is reopened
-                    // under the capture that stays up: apps keep the VPN and
-                    // the person never sees it go. A few times only, so a
-                    // network that is really gone still ends the capture.
-                    if (heldMs >= STABLE_MS && seamlessAllowed()) {
+                    // A session that dropped (the operator reset the flow, the
+                    // phone changed cells) is reopened under the capture that
+                    // stays up: apps keep the VPN and the person never sees it
+                    // go. A few times only, so a network that is really gone
+                    // still ends the capture.
+                    val seamless = seamlessAllowed()
+                    if (seamless) {
                         log.info("[*] the tunnel dropped after ${heldMs / 1000}s ($reason); reopening it under the same capture")
                         carryOver = CarryOver(since)
-                        coroutineContext.cancelChildren()
-                        return@coroutineScope Outcome(reason, connectedForMs = heldMs, connected = true, refresh = true)
                     }
                     coroutineContext.cancelChildren()
-                    return@coroutineScope Outcome(reason, connectedForMs = heldMs, connected = true)
+                    return@coroutineScope Outcome(reason, connectedForMs = heldMs, connected = true, refresh = seamless)
                 }
             }
             @Suppress("UNREACHABLE_CODE")
@@ -1461,121 +962,180 @@ class WarpEngine(
         }
     }
 
+    /** Whether a session may be moved to another tunnel: one with a fixed port or peer may not. */
+    private fun canMove(settings: WarpSettings): Boolean =
+        !settings.proxyOnly && !settings.httpProxyEnabled && settings.pinnedPeer.isBlank() && !settings.regionUnlock
+
     /**
-     * Measures what the edge really delivers, shares it, and asks for another
-     * edge when it is too slow for video. Returns the reason to move on, or
-     * null to stay. Only [MAX_ROTATIONS] moves per session, so a network that
-     * is slow everywhere still ends up connected.
+     * Measures what the edge really delivers and keeps it, on this phone and
+     * for others on the same operator. The person's own traffic beside the
+     * test counts towards the speed.
      */
-    private suspend fun judge(settings: WarpSettings, endpoint: Endpoint, viaAuto: Boolean): Verdict? {
-        baseline = 0
-        // WireGuard ramps up over its first seconds, and in packet mode this
-        // probe takes the core's slower SOCKS path rather than the device's,
-        // so it gets a longer look and a lower bar before it is swapped out.
-        val warms = settings.protocol.warmsUp
-        val measured = ThroughputProbe.measure(
-            settings.socksPort,
-            if (warms) WARM_JUDGE_BYTES else JUDGE_BYTES,
-            if (warms) WARM_JUDGE_WINDOW_MS else JUDGE_WINDOW_MS,
-        ) ?: ThroughputProbe.measure(settings.socksPort, JUDGE_BYTES, DEAD_CHECK_MS)
-        if (measured == null) {
-            // The handshake went through and the download did not: a network
-            // that lets the tunnel up and drops its data. Held as connected, it
-            // would only be found dead by the health check half a minute later.
-            if (settling || settings.pinnedPeer.isNotBlank()) return null
-            slowEdges += endpoint.socket
-            forget(settings, viaAuto)
-            cache.dropFromPool(cacheKey(settings), endpoint.socket)
-            return Verdict("${endpoint.socket} opened but carried no data", dead = true)
-        }
-        val kbps = measured.kbps
-        log.info("[*] ${endpoint.socket} delivers $kbps KB/s, first byte in ${measured.firstByteMs}ms")
-        // Only an edge that carries next to nothing is dead here; a slow one
-        // is left to the rotation below, as before, since slow still beats none.
-        if (kbps < DEAD_KBPS && !settling && settings.pinnedPeer.isBlank()) {
-            slowEdges += endpoint.socket
-            forget(settings, viaAuto)
-            cache.dropFromPool(cacheKey(settings), endpoint.socket)
-            return Verdict("${endpoint.socket} carries only $kbps KB/s, too little to use", dead = true)
-        }
-        // The speed test is Cloudflare's own server; an edge can pass it and
-        // still carry nothing to Telegram or Instagram.
-        if (!settling && settings.pinnedPeer.isBlank() && !withContext(Dispatchers.IO) { SocksProbe.reaches(settings.socksPort) }) {
-            slowEdges += endpoint.socket
-            forget(settings, viaAuto)
-            cache.dropFromPool(cacheKey(settings), endpoint.socket)
-            return Verdict("${endpoint.socket} reaches Cloudflare but not the rest of the internet", dead = true)
-        }
-        // One download can slip through a tunnel the filter drops in bursts;
-        // then most new connections hang and Instagram stalls on every reel.
-        // Automatic only: it has other protocols to move to, a hand-picked one does not.
-        if (viaAuto && !settling && settings.pinnedPeer.isBlank()) {
-            val opened = withContext(Dispatchers.IO) { SocksProbe.opens(settings.socksPort) }
-            if (opened < SocksProbe.OPENS_NEEDED) {
-                slowEdges += endpoint.socket
-                forget(settings, viaAuto)
-                cache.dropFromPool(cacheKey(settings), endpoint.socket)
-                return Verdict("${endpoint.socket}: only $opened of ${SocksProbe.OPENS_TRIED} new connections opened", dead = true)
-            }
-        }
-        val tested = endpoint.copy(rttMs = measured.firstByteMs)
-        // Through the tunnel: the board is usually blocked on the open network.
-        // Fetching here also keeps this operator's list on the phone for next time.
-        // In the background, so the connection does not wait for it.
+    private suspend fun settle(route: Route) {
+        val settings = route.settings
+        val endpoint = route.endpoint
+        delay(SETTLE_MS)
+        val before = traffic.rxBytes()
+        val started = SystemClock.elapsedRealtime()
+        val measured = ThroughputProbe.measure(settings.socksPort, JUDGE_BYTES, JUDGE_WINDOW_MS)
+        val elapsed = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1)
+        val received = before?.let { from -> traffic.rxBytes()?.let { (it - from) * 1000 / elapsed / 1024 } } ?: 0
+        val kbps = maxOf(measured?.kbps ?: 0, received)
+        log.info("[*] ${endpoint?.socket ?: settings.protocol.displayName} delivers $kbps KB/s${measured?.let { ", first byte in ${it.firstByteMs}ms" }.orEmpty()}")
+        // At least 1: measured, and as slow as it gets.
+        baseline = kbps.coerceAtLeast(1)
+        if (endpoint == null || measured == null) return
+        tuner.record(network, settings.protocol, recipeOf(settings), kbps)
+        if (settings.pinnedPeer.isNotBlank()) return
         val shared = network
         val key = cacheKey(settings)
+        val up = ThroughputProbe.upload(settings.socksPort, UPLOAD_BYTES) ?: 0
+        if (up > 0) log.info("[*] ${endpoint.socket} uploads $up KB/s")
         // The pool keeps the edge's handshake round trip: the first byte also
         // pays for TLS through the tunnel and would show as a ping of seconds.
-        if (kbps >= SLOW_KBPS) cache.addToPool(key, listOf(SharedEdge(endpoint, kbps)))
-        scope.launch {
-            val up = ThroughputProbe.upload(settings.socksPort, UPLOAD_BYTES) ?: 0
-            if (up > 0) log.info("[*] ${endpoint.socket} uploads $up KB/s")
-            if (kbps >= SLOW_KBPS) cache.addToPool(key, listOf(SharedEdge(endpoint, kbps, up)))
-            board.report(settings.protocol, settings.ipVersion.wire, shared, SharedEdge(tested, kbps, up), settings.socksPort)
-            board.fetch(settings.protocol, settings.ipVersion.wire, shared, settings.socksPort)
-        }
-        baseline = kbps
-        tuner.record(network, settings.protocol, Recipe(settings.effectiveNoize, settings.masqueMtu, settings.fragmentEnabled), kbps)
-        if (settling || settings.pinnedPeer.isNotBlank()) return null
-        if (viaAuto) {
-            // Automatic compares what it already found instead of searching
-            // again; with nothing left to compare it keeps this one, and the
-            // scout swaps in a faster edge in the background.
-            if (!autoHasMore || kbps >= AUTO_GOOD_KBPS) return null
-            if (kbps > (bestSlow?.kbps ?: 0L)) bestSlow = SlowEdge(settings, endpoint, kbps, viaAuto)
-            // Too slow for anything: not what Automatic opens with next time.
-            if (kbps < SLOW_KBPS) cache.forgetAuto(network)
-            return Verdict("${settings.protocol.displayName} carries only $kbps KB/s here, comparing the next protocol")
-        }
-        val bar = if (warms) WARM_SLOW_KBPS else SLOW_KBPS
-        if (kbps >= bar || rotations >= MAX_ROTATIONS) return null
-        if (kbps > (bestSlow?.kbps ?: 0L)) bestSlow = SlowEdge(settings, endpoint, kbps, viaAuto)
-        rotations++
-        slowEdges += endpoint.socket
-        forget(settings, viaAuto)
-        cache.dropFromPool(key, endpoint.socket)
-        return Verdict("${endpoint.socket} carries only $kbps KB/s, moving to a faster edge")
+        if (kbps >= SLOW_KBPS) cache.addToPool(key, listOf(SharedEdge(endpoint, kbps, up)))
+        // Through the tunnel: the board is usually blocked on the open network.
+        // Its lists are per address family, and an IPv6 edge found beside IPv4 ones fits neither.
+        if (endpoint.ip.contains(':') && settings.ipVersion == IpVersion.V4) return
+        val tested = endpoint.copy(rttMs = measured.firstByteMs)
+        board.report(settings.protocol, settings.ipVersion.wire, shared, SharedEdge(tested, kbps, up), settings.socksPort)
+        board.fetch(settings.protocol, settings.ipVersion.wire, shared, settings.socksPort)
     }
 
-    /** Whether a dropped session may be reopened under its capture again; counts the reopen when it may. */
-    private fun seamlessAllowed(): Boolean {
+    /** Looks for a better way a few times while the session is too slow for video. */
+    private suspend fun improveWhileSlow(route: Route) {
+        repeat(IMPROVE_ROUNDS) {
+            if (baseline >= SLOW_KBPS || improve(route)) return
+            delay(IMPROVE_EVERY_MS)
+        }
+    }
+
+    /**
+     * Opens another tunnel beside the running one and, if it carries clearly
+     * more, leaves it in [nextRoute] for the session to move to. The person
+     * stays online throughout. [only] tries that one edge instead of looking.
+     */
+    private suspend fun improve(route: Route, only: Pair<WarpSettings, Endpoint>? = null): Boolean = improving.withLock {
+        if (nextRoute != null || !seamlessLeft()) return@withLock false
+        val base = settings.current().copy(socksPort = route.settings.socksPort)
+        val wanted = when {
+            only != null -> listOf(only.first.copy(socksPort = base.socksPort))
+            route.viaAuto -> AUTO_CANDIDATES.map { tuned(base.copy(protocol = it)) }
+            else -> listOf(route.settings)
+        }
+        if (only == null) log.info("[*] looking for a faster way beside this session ($baseline KB/s)")
+        val here = setOfNotNull(route.endpoint?.socket)
+        val known = only?.let { listOf(wanted.first() to it.second) }
+            ?: wanted.flatMap { candidate ->
+                ranked(candidate, emptyList()).map { it.endpoint }.filter { it.socket !in slowEdges + here }.take(1).map { candidate to it }
+            }
+        val found = finder.find(
+            RouteSearch(
+                wanted = wanted,
+                known = known,
+                scan = only == null,
+                viaAuto = route.viaAuto,
+                spare = !route.spare,
+                excluded = { slowEdges + here },
+                limitMs = IMPROVE_LIMIT_MS,
+            ),
+        )
+        if (found != null && takeIfFaster(found, route)) return@withLock true
+        // Its hops are WireGuard's own identity, so not beside a WireGuard session.
+        if (only != null || !route.viaAuto || route.settings.protocol.transport == "wg") return@withLock false
+        val gool = openGool(base, GOOL_AGAIN_STARTUP_MS, GOOL_PORT_OFFSET).route
+        // The running tunnel reads some switches again when it reconnects.
+        core.applyEnvironment(route.settings)
+        gool != null && takeIfFaster(gool, route)
+    }
+
+    /** Measures [found] and leaves it in [nextRoute] when it is worth the move; closes it otherwise. */
+    private suspend fun takeIfFaster(found: Route, current: Route): Boolean {
+        var kept = false
+        try {
+            val kbps = ThroughputProbe.measure(found.settings.socksPort, JUDGE_BYTES, JUDGE_WINDOW_MS)?.kbps ?: 0
+            val name = "${found.settings.protocol.displayName}${found.endpoint?.let { " ${it.socket}" }.orEmpty()}"
+            log.info("[*] $name carries $kbps KB/s beside this session's $baseline KB/s")
+            if (!worthMoving(baseline, kbps, outside = current.tunnel != null)) return false
+            awaitPause()
+            if (!seamlessAllowed()) return false
+            nextRoute = found
+            kept = true
+            return true
+        } finally {
+            if (!kept) withContext(NonCancellable) { finder.close(found) }
+        }
+    }
+
+    /** Waits a little for a moment without a download, so the move does not cut a video. */
+    private suspend fun awaitPause() {
+        withTimeoutOrNull(PAUSE_WAIT_MS) {
+            var before = traffic.rxBytes() ?: return@withTimeoutOrNull
+            while (true) {
+                delay(PAUSE_SAMPLE_MS)
+                val now = traffic.rxBytes() ?: return@withTimeoutOrNull
+                if (now - before < PAUSE_BYTES) return@withTimeoutOrNull
+                before = now
+            }
+        }
+    }
+
+    /**
+     * Tests other edges now and then, for the next connection; one that
+     * carries far more than this session is moved to.
+     */
+    private suspend fun runScout(scout: BackgroundScout, route: Route, movable: Boolean) = coroutineScope {
+        val endpoint = route.endpoint ?: return@coroutineScope
+        scout.watch(
+            route.settings, endpoint, network,
+            lock = improving,
+            identityOf = { identityFor(it, spare = !route.spare).valueOrNull() },
+            avoid = { slowEdges.toSet() },
+            pool = { tested -> cache.pool(cacheKey(tested)) },
+            onMeasured = { tested, edge ->
+                val key = cacheKey(tested)
+                if (edge.kbps > 0) tuner.record(network, tested.protocol, recipeOf(tested), edge.kbps)
+                // Automatic should be on the best route at this hour,
+                // not the first that was good enough.
+                val current = baseline
+                if (movable && route.viaAuto && current > 0 && edge.kbps >= SWAP_MIN_KBPS && edge.kbps >= current * 2 + SWAP_MARGIN_KBPS) {
+                    launch { improve(route, only = tested to edge.endpoint) }
+                }
+                if (edge.kbps >= SLOW_KBPS) {
+                    cache.addToPool(key, listOf(edge))
+                    log.good(
+                        "[+] scout: ${tested.protocol.displayName} ${edge.endpoint.socket} joins the pool " +
+                            "(${edge.kbps} KB/s, ${cache.pool(key).count { it.measured }} measured)",
+                    )
+                } else {
+                    cache.dropFromPool(key, edge.endpoint.socket)
+                }
+            },
+            onFound = { tested, found -> pool(tested, found) },
+        )
+    }
+
+    private fun seamlessLeft(): Boolean {
         val now = SystemClock.elapsedRealtime()
         while (seamless.isNotEmpty() && now - seamless.first() > SEAMLESS_WINDOW_MS) seamless.removeFirst()
-        if (seamless.size >= MAX_SEAMLESS) return false
-        seamless.addLast(now)
-        return true
+        return seamless.size < MAX_SEAMLESS
     }
 
-    /** Why [judge] passed over an edge; [dead] when it carried nothing at all, not just too little. */
-    private data class Verdict(val reason: String, val dead: Boolean = false)
+    /** Whether the tunnel may be replaced under its capture again; counts it when it may. */
+    @Synchronized
+    private fun seamlessAllowed(): Boolean {
+        if (!seamlessLeft()) return false
+        seamless.addLast(SystemClock.elapsedRealtime())
+        return true
+    }
 
     /**
      * Asks the guard whether the session looks slow and, if so, confirms it
      * with a short download. The tunnel's own receive counter is read across
      * the download, so the person's traffic running beside it counts towards
-     * the speed rather than against it. Returns why to refresh, or null.
+     * the speed rather than against it. Returns the speed when it is slow, or null.
      */
-    private suspend fun slowedDown(guard: SpeedGuard, settings: WarpSettings, endpoint: Endpoint?): String? {
+    private suspend fun slowedDown(guard: SpeedGuard, settings: WarpSettings, endpoint: Endpoint?): Long? {
         if (!guard.suspicious()) return null
         val now = SystemClock.elapsedRealtime()
         while (refreshes.isNotEmpty() && now - refreshes.first() > REFRESH_WINDOW_MS) refreshes.removeFirst()
@@ -1591,9 +1151,11 @@ class WarpEngine(
             return null
         }
         refreshes.addLast(SystemClock.elapsedRealtime())
+        log.warn("[-] the session slowed to $kbps KB/s (it started at $baseline KB/s)")
         // What it carries under real use, not the fresh burst it opened with:
         // a WireGuard that is throttled after minutes should rank that way.
-        tuner.record(network, settings.protocol, Recipe(settings.effectiveNoize, settings.masqueMtu, settings.fragmentEnabled), kbps.coerceAtLeast(1))
+        baseline = kbps.coerceAtLeast(1)
+        tuner.record(network, settings.protocol, recipeOf(settings), baseline)
         // A WireGuard slowdown is refreshed in place, never held against the
         // protocol: automatic would otherwise leave the one that works best.
         if (kbps < StallMemory.STALL_KBPS && !settings.protocol.warmsUp) {
@@ -1606,7 +1168,7 @@ class WarpEngine(
             }
             log.warn("[-] ${settings.protocol.displayName} stalled on this network; automatic prefers another protocol here for a while")
         }
-        return "the session slowed to $kbps KB/s (it started at $baseline KB/s); refreshing the tunnel"
+        return kbps
     }
 
     private fun cacheKey(settings: WarpSettings): String =
@@ -1713,6 +1275,7 @@ class WarpEngine(
         Protocol.Tor -> listOf(Protocol.Psiphon, Protocol.MasqueH2, Protocol.MasqueH3, Protocol.WireGuard)
         // The V2Ray tab keeps its own path: it never falls back to Home's protocols.
         Protocol.Configs -> emptyList()
+        Protocol.Dns -> emptyList()
         Protocol.Mine -> listOf(Protocol.Configs)
     }
 
@@ -1746,24 +1309,33 @@ class WarpEngine(
             ?.forEach { it.delete() }
     }
 
-    private suspend fun identityFor(settings: WarpSettings): CoreResult<Identity> {
+    /**
+     * The phone's identity for [settings], or with [spare] a second one: two
+     * tunnels on one identity push each other out at Cloudflare, so a tunnel
+     * opened beside the session's runs on the other.
+     */
+    private suspend fun identityFor(settings: WarpSettings, spare: Boolean = false): CoreResult<Identity> = opening.withLock {
         val transport = settings.protocol.transport
-        identities[transport]?.let {
-            _identity.value = it
-            return CoreResult.Ok(it)
+        val key = if (spare) "$transport.spare" else transport
+        identities[key]?.let {
+            if (!spare) _identity.value = it
+            return@withLock CoreResult.Ok(it)
         }
-        log.info("[*] opening $transport identity")
-        val opened = core.openIdentity(File(identityDir, "warp.toml").absolutePath, transport)
+        log.info("[*] opening ${if (spare) "a second " else ""}$transport identity")
+        val folder = if (spare) File(identityDir, "probe").apply { mkdirs() } else identityDir
+        val opened = core.openIdentity(File(folder, "warp.toml").absolutePath, transport)
         if (opened is CoreResult.Ok) {
             val identity = opened.value
-            identities[transport] = identity
-            _identity.value = identity
+            identities[key] = identity
+            if (!spare) _identity.value = identity
             log.good("[+] identity ready: device=${identity.deviceId} ipv4=${identity.ipv4}")
         }
-        return opened
+        opened
     }
 
     private companion object {
+        const val NETWORK_POLL_MS = 500L
+        const val NETWORK_WAIT_MS = 30_000L
         const val BACKOFF_MS = 1_000L
 
         /** Long enough to stop draining the battery while out of coverage. */
@@ -1771,19 +1343,9 @@ class WarpEngine(
 
         /** Failures on one transport before the next one is worth a try. */
         const val ATTEMPTS_PER_TRANSPORT = 2
-        /** A direct tunnel should be serving within this long, or it is stuck. */
-        const val TUNNEL_STARTUP_MS = 75_000L
 
-        /** A MASQUE handshake made through Psiphon abroad: Psiphon starts first. */
-        const val HANDOFF_STARTUP_MS = 150_000L
-        /**
-         * Through Automatic, an edge that answered the scan but carries
-         * nothing within this is passed over for the next protocol.
-         */
-        const val AUTO_TUNNEL_STARTUP_MS = 20_000L
-
-        /** For the last edge Automatic found, when nothing else is left to try. */
-        const val AUTO_LAST_TUNNEL_STARTUP_MS = 50_000L
+        /** Psiphon starts first, then one MASQUE handshake through it. */
+        const val HANDOFF_LIMIT_MS = 200_000L
 
         /** The region-unlock exit listens this far above the tunnel's own port. */
         const val RELAY_PORT_OFFSET = 10
@@ -1791,13 +1353,7 @@ class WarpEngine(
         /** Psiphon's first start downloads its server list; later ones take ~20s. */
         const val RELAY_STARTUP_MS = 75_000L
 
-        /** How long a remembered edge gets before the engine scans instead. */
-        const val REMEMBERED_STARTUP_MS = 15_000L
-
-        /** Through Automatic a remembered edge either carries at once or is passed over (as on the desktop). */
-        const val AUTO_REMEMBERED_STARTUP_MS = 8_000L
-
-        /** Known edges tried before scanning; each costs up to [REMEMBERED_STARTUP_MS]. */
+        /** Known edges tried per identity beside the scan. */
         const val MAX_KNOWN_TRIES = 2
 
         /**
@@ -1807,33 +1363,41 @@ class WarpEngine(
          */
         const val SHARED_FETCH_MS = 4_000L
 
-        /** The speed check before connecting: short, at most ~2 MB. */
+        /** WARP is up within this on a line that lets it through; past it Psiphon starts beside it. */
+        const val STANDBY_AFTER_MS = 6_000L
+
+        /** WARP is faster, so it gets this long to overtake a Psiphon that came up first. */
+        const val STANDBY_GRACE_MS = 3_000L
+
+        /** The speed check: short, at most ~2 MB. */
         const val JUDGE_BYTES = 2_000_000
         const val JUDGE_WINDOW_MS = 2_500L
+
+        /** The apps' first burst goes before the speed check. */
+        const val SETTLE_MS = 4_000L
 
         /** The session edge's upload, measured once it is up. */
         const val UPLOAD_BYTES = 384 * 1024
 
-        /** Below this (about 2.4 Mbit/s) Instagram video stalls; such an edge is swapped. */
+        /** Below this (about 2.4 Mbit/s) Instagram video stalls; something better is looked for. */
         const val SLOW_KBPS = 300L
 
-        /** The scout's find must carry at least this, and half again plus a margin over the session, to move to it. */
+        /** The scout's find must carry at least this, and twice the session plus a margin, to move to it. */
         const val SWAP_MIN_KBPS = 1_000L
         const val SWAP_MARGIN_KBPS = 300L
 
-        /**
-         * Below this an edge is never handed to the device: at 16 KB/s an H2
-         * edge counted as connected while Telegram and Instagram never loaded.
-         */
-        const val DEAD_KBPS = 32L
+        /** Looks for something faster in a session too slow for video, and what each may take. */
+        const val IMPROVE_ROUNDS = 3
+        const val IMPROVE_EVERY_MS = 60_000L
+        const val IMPROVE_LIMIT_MS = 40_000L
 
-        /** WireGuard's first look: longer, and only a dead edge is swapped. */
-        const val WARM_JUDGE_BYTES = 3_000_000
-        const val WARM_JUDGE_WINDOW_MS = 4_000L
-        const val WARM_SLOW_KBPS = 120L
+        /** A move waits for a pause in the traffic, but not for ever. */
+        const val PAUSE_WAIT_MS = 15_000L
+        const val PAUSE_SAMPLE_MS = 1_000L
+        const val PAUSE_BYTES = 24 * 1024L
 
-        /** A second, longer look before an edge that delivered nothing counts as dead: slow lines take seconds to the first byte. */
-        const val DEAD_CHECK_MS = 8_000L
+        /** How long the old tunnel outlives the move to the new one. */
+        const val OLD_ROUTE_LINGER_MS = 2_000L
 
         /** A shared edge's score is worth this much (percent) of one measured on this phone. */
         const val BOARD_HANDICAP = 130L
@@ -1842,93 +1406,75 @@ class WarpEngine(
         const val GUARD_BYTES = 1_000_000
         const val GUARD_WINDOW_MS = 2_000L
 
-        /** Refreshes allowed per [REFRESH_WINDOW_MS]; past that the line is just slow today. */
+        /** Confirmed slowdowns acted on per [REFRESH_WINDOW_MS]; past that the line is just slow today. */
         const val MAX_REFRESHES = 4
         const val REFRESH_WINDOW_MS = 60 * 60_000L
 
-        /**
-         * Slow edges dropped per session before the engine settles for what it
-         * has. One: each drop is a fresh scan the person waits through, and
-         * the scout swaps in a faster edge in the background anyway.
-         */
-        const val MAX_ROTATIONS = 1
-
-        /** Dropped sessions reopened under the same capture per [SEAMLESS_WINDOW_MS]. */
-        const val MAX_SEAMLESS = 3
+        /** Tunnels replaced under the same capture per [SEAMLESS_WINDOW_MS]. */
+        const val MAX_SEAMLESS = 5
         const val SEAMLESS_WINDOW_MS = 10 * 60_000L
-
-        /** What Automatic keeps without comparing the other protocols it found. */
-        const val AUTO_GOOD_KBPS = 800L
 
         /** How long a ping waits for a protocol before showing it as not answering. */
         const val PROBE_SCAN_MS = 8_000L
 
-        /** How the core says an edge refused the tunnel itself, as opposed to not answering. */
-        val REFUSED = Regex("connect-ip status:? [45]\\d\\d")
+        /** [reach] for a protocol that did not answer. */
+        const val NO_ANSWER = -1L
 
         const val POLL_MS = 1_000L
         const val SPEED_LOG_POLLS = 60L
         const val STABLE_MS = 30_000L
         const val MANAGED_STARTUP_MS = 90_000L
 
-        /**
-         * A brief grace period for a finished session to release its port.
-         * Short on purpose: the next attempt just moves to another port.
-         */
+        /** Warp in warp where it carried before, or beside a session. */
+        const val GOOL_AGAIN_STARTUP_MS = 30_000L
+        const val GOOL_PORT_OFFSET = 220
         const val PORT_RELEASE_MS = 1_500L
 
-        /** What automatic tries; none is preferred, speed decides. */
-        /** [reach] for a protocol that did not answer. */
-        const val NO_ANSWER = -1L
+        /** What automatic tries, all at once. */
         val AUTO_CANDIDATES = listOf(Protocol.MasqueH2, Protocol.MasqueH3, Protocol.WireGuard)
-
-
-        /** What Automatic assumes of a protocol not yet measured on a network; WireGuard leads until measured. */
-        const val UNMEASURED_WARM_KBPS = 1_000L
-        const val UNMEASURED_KBPS = 800L
-
-        /** Tried in this order when no Cloudflare edge answers at all. */
-        val AUTO_FALLBACK = listOf(Protocol.Psiphon, Protocol.Tor)
 
         /** 100-byte pieces 20 ms apart carried 647 KB/s where 40/10 gave 160–419 (MCI, by day). */
         const val TUNED_FRAGMENT_SIZE = 100
         const val TUNED_FRAGMENT_DELAY_MS = 20
 
         /** How long a direct tunnel gets to show real data after it says it is up; Tor builds circuits slowly. */
-        fun directReachMs(protocol: Protocol): Long = if (protocol == Protocol.Tor) 60_000L else 25_000L
-        const val REACH_RETRY_MS = 500L
+        fun directReachMs(protocol: Protocol): Long = when (protocol) {
+            Protocol.Tor, Protocol.Dns -> 60_000L
+            else -> 25_000L
+        }
 
         /** Psiphon usually connects in 10–30 s; Tor through Snowflake can take two minutes. */
         const val PSIPHON_STARTUP_MS = 60_000L
         const val TOR_STARTUP_MS = 150_000L
+
+        /** With the way abroad cut, hundreds of resolvers may have to be tried before one carries. */
+        const val DNS_STARTUP_MS = 180_000L
+
         /** The first connection on a network fetches and tests the public configs. */
         const val CONFIGS_STARTUP_MS = 150_000L
-        /** Through Automatic the pool is already built: only its configs are tried. */
-        const val CONFIGS_AUTO_STARTUP_MS = 45_000L
+
         /** A session settles before the config lists are fetched through it. */
         const val CONFIGS_WARM_DELAY_MS = 30_000L
+
         /** How often a long session looks again; the pool itself decides whether it is old. */
         const val CONFIGS_WARM_EVERY_MS = 30 * 60_000L
         const val DIRECT_PROBE_MS = 30_000L
         const val DIRECT_MISSES = 3
 
-
-        /** Looks for WARP before Automatic falls back to Psiphon or Tor. */
-        const val AUTO_ROUNDS = 2
-        const val AUTO_RECHECK_MS = 1_000L
-
-        /** On Psiphon or Tor through Automatic, how often to look for WARP again, and the most it backs off to. */
+        /** On Psiphon or Tor through Automatic, when WARP is looked for beside it, and the most it backs off to. */
+        const val FIRST_WARP_LOOK_MS = 45_000L
         const val WARP_RETURN_MS = 3 * 60_000L
         const val MAX_WARP_RETURN_MS = 30 * 60_000L
-        const val WARP_LOOK_EDGES = 4
-
-        /** Each MASQUE carrier's scan slot; they cannot scan at the same time. */
-        const val AUTO_LANE_MS = 12_000L
-        /** The second look, on a line too slow for the first: what a manual scan gets. */
-        const val AUTO_SLOW_LANE_MS = 20_000L
-
-        /** How long the others may still beat the first edge that answered. */
-        const val AUTO_GRACE_MS = 4_000L
-
     }
 }
+
+/**
+ * Whether a tunnel that carries [found] KB/s is worth leaving one that
+ * carries [current]: every move ends the open connections, so it has to be
+ * plain. From a tunnel [outside] Cloudflare, WARP only has to match it.
+ */
+internal fun worthMoving(current: Long, found: Long, outside: Boolean): Boolean =
+    found >= WORTH_MIN_KBPS && if (outside) found >= current else found >= maxOf(current * 2, current + WORTH_MARGIN_KBPS)
+
+private const val WORTH_MIN_KBPS = 300L
+private const val WORTH_MARGIN_KBPS = 150L

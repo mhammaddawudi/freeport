@@ -91,6 +91,7 @@ class PsiphonRelay(
         dataDir.mkdirs()
         val configFile = File(dataDir, "config.json")
         reapStale(configFile)
+        seedStore()
         configFile.writeText(config(upstreamSocksPort, localPort, country).toString())
 
         val ready = CompletableDeferred<String?>()
@@ -132,6 +133,22 @@ class PsiphonRelay(
         }
         file
     }.getOrNull()
+
+    /**
+     * Gives a first run the store the client would otherwise make of its
+     * server list. That takes it several seconds, and it tries no server
+     * meanwhile. Written aside first, so a copy cut short is never used.
+     */
+    private fun seedStore() {
+        val store = File(dataDir, STORE_FILE)
+        if (store.isFile) return
+        runCatching {
+            store.parentFile?.mkdirs()
+            val partial = File(store.parentFile, "${store.name}.new")
+            assets.open(STORE_ASSET).use { input -> partial.outputStream().use { input.copyTo(it) } }
+            check(partial.renameTo(store)) { "it could not be moved into place" }
+        }.onFailure { log.warn("[-] $label: psiphon's ready-made store could not be used: ${it.message}") }
+    }
 
     fun stop() {
         val running = process ?: return
@@ -227,11 +244,18 @@ class PsiphonRelay(
             }
         }
         .put("EmitBytesTransferred", false)
+        // Dial at once: Psiphon's advice on what gets through here still
+        // arrives meanwhile, and is kept for the next time.
+        .put("TacticsWaitPeriodMilliseconds", 1)
         .apply { if (country.isNotEmpty()) put("EgressRegion", country) }
 
     internal companion object {
         const val PID_FILE = "psiphon.pid"
         const val SERVER_LIST_ASSET = "psiphon-servers.txt"
+
+        /** Made of that list by scripts/build-psiphon-store.sh. */
+        const val STORE_ASSET = "psiphon-store.db"
+        const val STORE_FILE = "ca.psiphon.PsiphonTunnel.tunnel-core/datastore/psiphon.boltdb"
 
         /** Named after the list, so a newer app build copies its newer list. */
         val SERVER_LIST_FILE = "servers-${io.github.mhammaddawudi.freeport.BuildConfig.VERSION_CODE}.txt"

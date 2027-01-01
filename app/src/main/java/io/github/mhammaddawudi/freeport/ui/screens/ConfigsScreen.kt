@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mhammaddawudi.freeport.R
 import io.github.mhammaddawudi.freeport.core.ConnectionState
+import io.github.mhammaddawudi.freeport.core.isEngaged
 import io.github.mhammaddawudi.freeport.core.configs.PublicNames
 import io.github.mhammaddawudi.freeport.core.subs.SubsState
 import io.github.mhammaddawudi.freeport.core.subs.Subscription
@@ -109,7 +110,7 @@ class ConfigsActions(
 /** Opens the QR dialog for a (title, link) pair; set by [ConfigsScreen]. */
 private val LocalShowQr = staticCompositionLocalOf<(Pair<String, String>) -> Unit> { {} }
 
-private enum class V2RayPage { Mine, Public }
+private enum class V2RayPage { Public, Mine }
 
 private enum class AddKind { Subscription, Config }
 
@@ -130,11 +131,18 @@ fun ConfigsScreen(
     /** The config carrying the session now, by name. */
     activeName: String?,
     actions: ConfigsActions,
+    /** Opened for the public pool, as from the home screen. */
+    startOnPublic: Boolean,
     contentPadding: PaddingValues,
     /** The tab bar's width, which the connect bar matches; 0 before it is measured. */
     barWidth: Dp = 0.dp,
 ) {
-    var page by rememberSaveable { mutableStateOf(if (protocol == Protocol.Configs) V2RayPage.Public else V2RayPage.Mine) }
+    // The public pool comes first, unless the person's own configs carry the session now.
+    val ownRunning = protocol == Protocol.Mine && state.isEngaged
+    var page by rememberSaveable { mutableStateOf(if (ownRunning) V2RayPage.Mine else V2RayPage.Public) }
+    LaunchedEffect(startOnPublic) {
+        if (startOnPublic) page = V2RayPage.Public
+    }
     var adding by rememberSaveable { mutableStateOf<AddKind?>(null) }
     var qr by remember { mutableStateOf<Pair<String, String>?>(null) }
     var expanded by rememberSaveable { mutableStateOf(initiallyOpen(subs)) }
@@ -422,7 +430,7 @@ private fun ScreenMenu(subs: SubsState, onAdd: (AddKind) -> Unit, actions: Confi
 }
 
 @Composable
-private fun GlassMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+internal fun GlassMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     DropdownMenu(
         expanded = open,
         onDismissRequest = onDismiss,
@@ -434,7 +442,7 @@ private fun GlassMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable
 }
 
 @Composable
-private fun MenuItem(text: String, enabled: Boolean = true, checked: Boolean? = null, tint: Color = WarpColors.Ink, onClick: () -> Unit) {
+internal fun MenuItem(text: String, enabled: Boolean = true, checked: Boolean? = null, tint: Color = WarpColors.Ink, onClick: () -> Unit) {
     DropdownMenuItem(
         text = { Text(text, style = MaterialTheme.typography.bodyLarge, color = tint) },
         onClick = onClick,
@@ -532,7 +540,7 @@ private fun SubscriptionMenu(sub: Subscription, updating: Boolean, testing: Bool
 // ---- Configs ----
 
 /** A test result as text and colour. */
-private data class Result(val text: String, val tint: Color)
+internal data class Result(val text: String, val tint: Color)
 
 @Composable
 private fun resultOf(config: UserConfig, testing: Boolean): Result? = when {
@@ -547,7 +555,7 @@ private fun resultOf(config: UserConfig, testing: Boolean): Result? = when {
 }
 
 @Composable
-private fun ConfigRow(
+internal fun ConfigRow(
     title: String,
     subtitle: String,
     selected: Boolean,
@@ -672,7 +680,7 @@ private fun PublicPoolCard(inUse: Boolean, modifier: Modifier = Modifier) {
  * than the strip, half over its end.
  */
 @Composable
-private fun ConnectBar(
+internal fun ConnectBar(
     state: ConnectionState,
     pingMs: Long?,
     config: String,
@@ -738,7 +746,7 @@ private fun ConnectBar(
 private val BAR_HEIGHT = 56.dp
 private val BUTTON_SIZE = 72.dp
 private val TOOLBAR_HEIGHT = 58.dp
-private val BAR_ROOM = 84.dp
+internal val BAR_ROOM = 84.dp
 
 private val ConnectionState.isBusy: Boolean
     get() = this is ConnectionState.Preparing || this is ConnectionState.Scanning ||
@@ -782,7 +790,7 @@ private fun AddDialog(kind: AddKind, onAdd: (String) -> Unit, onDismiss: () -> U
 // ---- Small pieces ----
 
 @Composable
-private fun SmallAction(glyph: GlyphKind, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun SmallAction(glyph: GlyphKind, label: String, enabled: Boolean = true, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
     Row(
         Modifier
@@ -801,7 +809,7 @@ private fun SmallAction(glyph: GlyphKind, label: String, enabled: Boolean = true
 }
 
 @Composable
-private fun IconAction(enabled: Boolean = true, onClick: () -> Unit, content: @Composable () -> Unit) {
+internal fun IconAction(enabled: Boolean = true, onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
         Modifier
             .size(40.dp)
@@ -816,7 +824,7 @@ private fun IconAction(enabled: Boolean = true, onClick: () -> Unit, content: @C
 
 /** Three lines (the screen's menu) or three dots (a row's). */
 @Composable
-private fun MenuMark(lines: Boolean) {
+internal fun MenuMark(lines: Boolean) {
     val ink = WarpColors.InkMuted
     Canvas(Modifier.size(18.dp)) {
         val stroke = 2.dp.toPx()

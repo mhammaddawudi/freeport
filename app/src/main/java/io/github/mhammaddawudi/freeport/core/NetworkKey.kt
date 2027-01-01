@@ -28,6 +28,28 @@ object NetworkKey {
         }
     }.getOrDefault(UNKNOWN)
 
+    /** True when it cannot be told, so nothing ever waits on a guess. */
+    fun isOnline(context: Context): Boolean = runCatching {
+        context.getSystemService(ConnectivityManager::class.java).activeNetwork != null
+    }.getOrDefault(true)
+
+    /** The DNS servers of the line itself, not those of a VPN on top of it. */
+    fun resolvers(context: Context): List<String> = runCatching {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        connectivity.allNetworks
+            .filter { connectivity.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true }
+            .flatMap { connectivity.getLinkProperties(it)?.dnsServers.orEmpty() }
+            .filterIsInstance<java.net.Inet4Address>()
+            .mapNotNull { it.hostAddress }
+            .distinct()
+    }.getOrDefault(emptyList())
+
+    /** The country the phone is in, as two letters; null when it has no SIM and no network that says. */
+    fun country(context: Context): String? = runCatching {
+        val phone = context.getSystemService(TelephonyManager::class.java)
+        listOf(phone.networkCountryIso, phone.simCountryIso).firstOrNull { it?.length == 2 }?.lowercase()
+    }.getOrNull()
+
     private fun cellular(context: Context): String {
         val operator = context.getSystemService(TelephonyManager::class.java)?.networkOperator.orEmpty()
         return if (operator.length in 5..6 && operator.all(Char::isDigit)) "m$operator" else "m"

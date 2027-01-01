@@ -266,4 +266,35 @@
     <string name="configs_menu_paste">Импорт из буфера</string>
     <string name="configs_clipboard_empty">В буфере нет конфига или ссылки подписки.</string>
     <string name="configs_scan_prompt">Наведите камеру на QR-код конфига или подписки</string>
+
+    <!-- The way to the public V2Ray configs on the home screen -->
+    <string name="home_v2ray_title">Бесплатные конфиги V2Ray</string>
+    <string name="home_v2ray_desc">Сотни бесплатных конфигов, проверенных в вашей сети. Другой путь, когда WARP заблокирован.</string>
+    <string name="home_v2ray_stuck_title">Слишком долго? Попробуйте V2Ray</string>
+    <string name="home_v2ray_stuck_desc">Бесплатные публичные конфиги часто проходят там, где сеть блокирует WARP.</string>
+    <string name="home_v2ray_open">Открыть</string>
+
+    <!-- The DNS tab -->
+    <string name="tab_dns">DNS</string>
+    <string name="protocol_trait_dns">На случай отключения интернета · медленно</string>
+    <string name="dns_title">На случай отключения интернета</string>
+    <string name="dns_about">Передаёт соединение внутри DNS-запросов: они часто проходят, когда всё остальное закрыто. Это медленно: подходит для сообщений и чтения, но не для видео. Поиск пути может занять до трёх минут.</string>
+    <string name="dns_paste">Вставить сервер</string>
+    <string name="dns_scan">Сканировать QR</string>
+    <string name="dns_auto">Автоматически</string>
+    <string name="dns_auto_desc">Пробует все серверы и оставляет первый ответивший</string>
+    <string name="dns_own">Мои серверы</string>
+    <string name="dns_public">Общие серверы</string>
+    <string name="dns_public_note">Их предоставили волонтёры и могут включать только во время отключения интернета. Если ни один не отвечает, добавьте свой сервер: ссылку soar://</string>
+    <string name="dns_added">Добавлено серверов: %d</string>
+    <string name="dns_nothing_added">DNS-сервер не найден. Сначала скопируйте ссылку soar://</string>
+    <string name="dns_scan_title">DNS-серверы этой сети</string>
+    <string name="dns_scan_about">Находит, какие из примерно 2600 DNS-серверов пропускают туннель в вашей сети. Сделайте это до отключения интернета; занимает около минуты.</string>
+    <string name="dns_scan_running">Сканирование… пока работают: %d</string>
+    <string name="dns_scan_done">Работающих DNS-серверов: %d. Они сохранены для следующего подключения.</string>
+    <string name="dns_scan_none">Ни один не сработал. Либо сеть их блокирует, либо общие серверы выключены.</string>
+    <string name="dns_scan_start">Сканировать DNS</string>
+    <string name="dns_scan_stop">Остановить</string>
+    <string name="dns_scan_failed">Не удалось выполнить сканирование</string>
+    <string name="dns_remove">Удалить</string>
 </resources>

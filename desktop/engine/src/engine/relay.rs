@@ -26,6 +26,10 @@ use crate::settings;
 /// Psiphon's console client for this platform; build.rs finds it in assets/.
 static CLIENT: &[u8] = include_bytes!(env!("FREEPORT_PSIPHON"));
 
+/// The store the client would make of Psiphon's server list on its first run,
+/// which takes it several seconds (scripts/build-psiphon-store.sh).
+static STORE: &[u8] = include_bytes!("../../../../app/src/main/assets/psiphon-store.db");
+
 /// Its file name once written out.
 const CLIENT_NAME: &str = if cfg!(windows) { "psiphon.exe" } else { "psiphon" };
 
@@ -137,6 +141,9 @@ impl Relay {
     ) -> Result<(), Failure> {
         let failure = |reason: String| Failure { reason, exited: false };
         let config = data.join("config.json");
+        if let Err(why) = seed_store(data) {
+            log::warn!(target: "freeport", "[-] psiphon's ready-made store could not be used: {why}");
+        }
         fs::write(&config, config_json(upstream_port, local_port, country, data).to_string())
             .map_err(|e| failure(format!("could not write the psiphon config: {e}")))?;
 
@@ -329,6 +336,9 @@ fn config_json(upstream_port: u16, local_port: u16, country: &str, data: &std::p
         "DisableLocalHTTPProxy": true,
         "UpstreamProxyURL": format!("socks5://127.0.0.1:{upstream_port}"),
         "EmitBytesTransferred": false,
+        // Dial at once: Psiphon's advice on what gets through here still
+        // arrives meanwhile, and is kept for the next time.
+        "TacticsWaitPeriodMilliseconds": 1,
     });
     // Port 0 is Psiphon on its own: straight out, on every protocol it has.
     if upstream_port == 0 {
@@ -385,6 +395,20 @@ const QUICK_EXIT: Duration = Duration::from_secs(20);
 /// Psiphon's own data store inside its folder; safe to drop, it is a cache of
 /// servers and is rebuilt within a minute.
 const STORE_DIR: &str = "ca.psiphon.PsiphonTunnel.tunnel-core";
+
+/// Puts the ready-made store where a first run looks for one; a store that is
+/// there already stays. Written aside first, so a copy cut short is never used.
+fn seed_store(data: &std::path::Path) -> std::io::Result<()> {
+    let folder = data.join(STORE_DIR).join("datastore");
+    let store = folder.join("psiphon.boltdb");
+    if store.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(&folder)?;
+    let partial = folder.join("psiphon.boltdb.new");
+    fs::write(&partial, STORE)?;
+    fs::rename(&partial, &store)
+}
 
 /// Stops every Psiphon running from Freeport's own copy, then drops its data
 /// store. Returns the folder to use: the usual one, or a spare when the store
@@ -488,6 +512,18 @@ mod tests {
         assert_eq!(config["LocalSocksProxyPort"], 18290);
         assert_eq!(config["EgressRegion"], "DE");
         assert!(config_json(1, 2, "", std::path::Path::new("/")).get("EgressRegion").is_none());
+    }
+
+    #[test]
+    fn a_first_run_gets_the_ready_made_store_and_a_later_one_keeps_its_own() {
+        let data = std::env::temp_dir().join(format!("freeport-store-{}", std::process::id()));
+        let store = data.join(STORE_DIR).join("datastore").join("psiphon.boltdb");
+        seed_store(&data).unwrap();
+        assert_eq!(fs::read(&store).unwrap(), STORE);
+        fs::write(&store, b"its own").unwrap();
+        seed_store(&data).unwrap();
+        assert_eq!(fs::read(&store).unwrap(), b"its own");
+        fs::remove_dir_all(&data).unwrap();
     }
 
     fn tunnels(count: u32) -> String {

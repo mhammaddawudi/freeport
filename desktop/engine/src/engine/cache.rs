@@ -12,11 +12,14 @@ use serde::{Deserialize, Serialize};
 use crate::model::{IpVersion, Protocol};
 use crate::settings;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Remembered {
     ip: IpAddr,
     port: u16,
     rtt_ms: u64,
+    /// The server name that got through to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
 }
 
 #[derive(Default)]
@@ -48,8 +51,8 @@ impl EndpointCache {
             .map(|r| Endpoint { ip: r.ip, port: r.port, rtt_ms: r.rtt_ms })
     }
 
-    pub fn remember(&self, protocol: Protocol, ip: IpVersion, endpoint: Endpoint) {
-        let entry = Remembered { ip: endpoint.ip, port: endpoint.port, rtt_ms: endpoint.rtt_ms };
+    pub fn remember(&self, protocol: Protocol, ip: IpVersion, endpoint: Endpoint, name: Option<String>) {
+        let entry = Remembered { ip: endpoint.ip, port: endpoint.port, rtt_ms: endpoint.rtt_ms, name };
         let snapshot = {
             let mut entries = self.entries.lock();
             entries.insert(key(protocol, ip), entry);
@@ -58,7 +61,18 @@ impl EndpointCache {
         self.persist(&snapshot);
     }
 
-    pub fn forget(&self, protocol: Protocol, ip: IpVersion) {
+    pub fn name(&self, protocol: Protocol, ip: IpVersion) -> Option<String> {
+        self.entries.lock().get(&key(protocol, ip)).and_then(|r| r.name.clone())
+    }
+
+    /// Forgets `endpoint` if it is still the one remembered.
+    pub fn forget_edge(&self, protocol: Protocol, ip: IpVersion, endpoint: Endpoint) {
+        if self.recall(protocol, ip).is_some_and(|kept| kept.socket() == endpoint.socket()) {
+            self.forget(protocol, ip);
+        }
+    }
+
+    fn forget(&self, protocol: Protocol, ip: IpVersion) {
         let snapshot = {
             let mut entries = self.entries.lock();
             entries.remove(&key(protocol, ip));

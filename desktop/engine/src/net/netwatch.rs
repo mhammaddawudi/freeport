@@ -16,6 +16,12 @@ pub fn fingerprint() -> Option<String> {
     Some(found.iter().map(|(name, ip)| format!("{name}={ip}")).collect::<Vec<_>>().join(","))
 }
 
+/// Whether the system knows a way out at all; nothing is sent.
+pub fn has_route() -> bool {
+    let v4 = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|socket| socket.connect("1.1.1.1:443")).is_ok();
+    v4 || super::ports::has_ipv6()
+}
+
 /// A stable name for the network this computer is on: each real interface
 /// with its /24, so a new address from the same router keeps the name.
 /// Empty when the interfaces cannot be read.

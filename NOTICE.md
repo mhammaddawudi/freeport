@@ -43,3 +43,15 @@ https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/snowflake
 
 The Tor Project's Snowflake client (`libsnowflake.so`), started by Arti as
 its pluggable transport. Built by `scripts/build-tor.sh`.
+
+## Soar — Apache-2.0
+https://github.com/getlantern/soar
+
+Lantern's DNS tunnel, inside Freeport's own client for the DNS tab
+(`dns/`, built by `scripts/build-dns.sh` as `libfreeportdns.so`), which runs
+as a separate process. The lists it uses are named in `dns/THIRD_PARTY.md`.
+
+## Xray-core — MPL-2.0
+https://github.com/XTLS/Xray-core
+
+Tests and carries V2Ray configs.

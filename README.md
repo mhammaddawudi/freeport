@@ -6,14 +6,14 @@ several transports, and Psiphon, Tor and public V2Ray configs for when
 Cloudflare itself is out of reach.
 
 The interface ships in English, Persian, Kurdish (Sorani), Kurdish
-(Kurmanji) and Simplified Chinese, on both apps. Chinese was added in
-Android 3.3.2 and Desktop 1.3.2.
+(Kurmanji), Simplified Chinese and Russian, on both apps.
 
 ## What it does
 
 | Screen | |
 |---|---|
 | **Connect** | One button that fills as the connection is made — the scan's real progress while it looks for a route, then a closed green ring once traffic is flowing. The four transports below it. |
+| **DNS** | For when only DNS still gets out: scans for resolvers that answer and carries traffic through them to a DNS tunnel server |
 | **Settings** | Routing (whole device or chosen apps) · scan mode, obfuscation, IP family · language · advanced core flags, folded away · about |
 
 If a transport stops getting through, the app moves to another on its own

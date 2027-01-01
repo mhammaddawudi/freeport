@@ -72,6 +72,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import io.github.mhammaddawudi.freeport.ui.screens.ConfigsActions
 import io.github.mhammaddawudi.freeport.ui.screens.ConfigsScreen
+import io.github.mhammaddawudi.freeport.ui.screens.DnsScreen
 import io.github.mhammaddawudi.freeport.ui.screens.LogsScreen
 import io.github.mhammaddawudi.freeport.ui.screens.SettingsScreen
 import io.github.mhammaddawudi.freeport.ui.theme.WarpColors
@@ -93,6 +94,8 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
     val pingMs by viewModel.pingMs.collectAsStateWithLifecycle()
     val update by viewModel.update.collectAsStateWithLifecycle()
     val subs by viewModel.subs.collectAsStateWithLifecycle()
+    val dnsServers by viewModel.dnsServers.collectAsStateWithLifecycle()
+    val dnsScan by viewModel.dnsScan.collectAsStateWithLifecycle()
     val activeConfig by io.github.mhammaddawudi.freeport.core.subs.ActiveConfig.name.collectAsStateWithLifecycle()
     val toggleRef = remember { arrayOf<(Protocol) -> Unit>({}) }
     val configsActions = remember(viewModel) {
@@ -117,6 +120,15 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
 
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(WarpTab.Home) }
+    // The way in from the home screen leads to the public pool, not the last page used.
+    var publicFirst by rememberSaveable { mutableStateOf(false) }
+    var configsSeen by rememberSaveable { mutableStateOf(viewModel.configsSeen) }
+    LaunchedEffect(tab) {
+        if (tab == WarpTab.Configs && !configsSeen) {
+            viewModel.configsSeen = true
+            configsSeen = true
+        }
+    }
     var appPickerOpen by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val tone = Tones.of(state)
@@ -148,7 +160,7 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
             startVpn()
         }
     }
-    // Home and the V2Ray tab each have their own button. The one whose
+    // Home, the V2Ray tab and the DNS tab each have their own button. The one whose
     // protocol is running holds the connection; pressing the other's hands
     // the connection over (the running one is closed first) rather than
     // mixing the two.
@@ -209,8 +221,8 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
             ) { current ->
                 when (current) {
                     WarpTab.Home -> HomeScreen(
-                        // Home shows only its own session; a V2Ray one belongs to that tab.
-                        state = if (settings.protocol.isV2Ray) ConnectionState.Idle else state,
+                        // Home shows only its own session; one of another tab belongs there.
+                        state = if (settings.protocol.hasOwnTab) ConnectionState.Idle else state,
                         settings = settings.copy(protocol = settings.homeProtocol),
                         isNativeCore = viewModel.isNativeCore,
                         traffic = traffic,
@@ -222,6 +234,10 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
                         onOpenProtocols = viewModel::probeProtocols,
                         onRegionUnlock = viewModel::setRegionUnlock,
                         onSelectExitCountry = viewModel::selectExitCountry,
+                        onOpenPublicConfigs = {
+                            publicFirst = true
+                            tab = WarpTab.Configs
+                        },
                         contentPadding = contentPadding,
                     )
                     WarpTab.Configs -> ConfigsScreen(
@@ -231,6 +247,21 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
                         pingMs = pingMs,
                         activeName = activeConfig,
                         actions = configsActions,
+                        startOnPublic = publicFirst,
+                        contentPadding = contentPadding,
+                        barWidth = tabBarWidth,
+                    )
+                    WarpTab.Dns -> DnsScreen(
+                        servers = dnsServers,
+                        scan = dnsScan,
+                        onScan = viewModel::toggleDnsScan,
+                        protocol = settings.protocol,
+                        state = state,
+                        pingMs = pingMs,
+                        onAdd = viewModel::addDnsServers,
+                        onRemove = viewModel::removeDnsServer,
+                        onSelect = viewModel::selectDnsServer,
+                        onToggle = { toggleFor(Protocol.Dns) },
                         contentPadding = contentPadding,
                         barWidth = tabBarWidth,
                     )
@@ -307,7 +338,11 @@ fun WarpRoot(viewModel: WarpViewModel = viewModel()) {
             if (!appPickerOpen) {
                 FloatingTabBar(
                     selected = tab,
-                    onSelect = { tab = it },
+                    onSelect = {
+                        publicFirst = false
+                        tab = it
+                    },
+                    marked = if (configsSeen) emptySet() else setOf(WarpTab.Configs),
                     accent = WarpColors.Control,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

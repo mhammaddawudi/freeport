@@ -52,6 +52,11 @@ class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
 
     /** The current [tun] carries the tunnel's own addresses and feeds the core directly. */
     private var packetTun = false
+
+    /** What the current tun was built for; a tunnel of another kind cannot take it over. */
+    private var tunKind = ""
+    private fun packetKind(packet: PacketPath) = "packet ${packet.ipv4} ${packet.ipv6}"
+    private fun bridgeKind(mappedDns: Boolean) = "bridge mappedDns=$mappedDns"
     private var wakeLock: PowerManager.WakeLock? = null
 
     /**
@@ -190,9 +195,12 @@ class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
         } ?: return TunMode.ProxyOnly
 
         synchronized(tunLock) {
+            // Off the old interface before its descriptor is closed and reused.
+            runCatching { bridge.stop() }
             tun?.close()
             tun = established
             packetTun = false
+            tunKind = bridgeKind(mappedDns)
         }
         bridge.start(established.fd, TUN_MTU, settings.socksPort, mappedDns)
         CoreLog.good("[+] capturing device traffic through ${bridge.name}")
@@ -250,6 +258,7 @@ class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
             tun?.close()
             tun = established
             packetTun = true
+            tunKind = packetKind(packet)
         }
         CoreLog.good("[+] capturing device traffic straight into wireguard")
         return true
@@ -327,11 +336,12 @@ class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
      * the new ones are not throttled.
      */
     override fun onTunnelSwapped(settings: WarpSettings, mappedDns: Boolean, packet: PacketPath?): TunMode? {
-        // The same identity keeps the same addresses, so a packet-mode tun
-        // only needs a fresh descriptor for the new job.
+        // A packet-mode tun only needs a fresh descriptor for the new job.
         synchronized(tunLock) {
             val current = tun ?: return null
-            if (packetTun != (packet != null)) return null
+            // Its addresses and DNS server are fixed when it is built: another
+            // identity, or a proxy that resolves names itself, needs its own.
+            if (tunKind != (packet?.let(::packetKind) ?: bridgeKind(mappedDns))) return null
             if (packet != null) {
                 if (!handTo(current, packet)) return null
                 CoreLog.good("[+] tunnel refreshed under the same capture")
@@ -434,6 +444,9 @@ class WarpVpnService : VpnService(), WarpEngine.TunnelHost {
         runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
         networkWatch = null
         activeNetwork = null
+        // The next session starts where it starts; that is not a switch.
+        lastRide = null
+        switchJob?.cancel()
     }
 
     private fun watchState() {

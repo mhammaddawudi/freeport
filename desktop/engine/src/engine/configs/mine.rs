@@ -477,7 +477,7 @@ impl Mine {
                 .filter_map(|c| c.link().map(|link| Healthy { link, delay_ms: c.delay_ms.unwrap_or(0).max(0) as u64, kbps: 0 }))
                 .collect();
             self.testing.lock().extend(healthy.iter().map(|h| h.link.key()));
-            let measured = tester::measure(healthy, SPEED_WINDOW).await;
+            let measured = tester::measure(healthy, SPEED_WINDOW, false).await;
             let speeds: Vec<(String, u64)> = measured.iter().map(|h| (h.link.key(), h.kbps)).collect();
             self.change(|saved| {
                 for config in saved.configs.iter_mut() {

@@ -266,4 +266,35 @@
     <string name="configs_menu_paste">Ji clipboardê derxe</string>
     <string name="configs_clipboard_empty">Di clipboardê de girêdana konfîg an abonetiyê tune.</string>
     <string name="configs_scan_prompt">Kamerayê ber bi koda QR ya konfîg an abonetiyê bike</string>
+
+    <!-- The way to the public V2Ray configs on the home screen -->
+    <string name="home_v2ray_title">Konfîgên V2Ray yên belaş</string>
+    <string name="home_v2ray_desc">Bi sedan konfîgên belaş, li ser tora te têne ceribandin. Rêyeke din dema WARP girtî be.</string>
+    <string name="home_v2ray_stuck_title">Pir dirêj dikişîne? V2Ray biceribîne</string>
+    <string name="home_v2ray_stuck_desc">Konfîgên giştî yên belaş gelek caran li torên ku WARP digirin dixebitin.</string>
+    <string name="home_v2ray_open">Veke</string>
+
+    <!-- The DNS tab -->
+    <string name="tab_dns">DNS</string>
+    <string name="protocol_trait_dns">Ji bo dema qutbûna înternetê · hêdî</string>
+    <string name="dns_title">Ji bo dema ku înternet qut e</string>
+    <string name="dns_about">Girêdana te di nav pirsên DNS de dişîne; ev rê gelek caran hîn vekirî ye dema yên din girtî ne. Hêdî ye: ji bo peyam û xwendinê baş e, ne ji bo vîdyoyê. Dîtina rêyê dikare heta sê deqeyan bikişîne.</string>
+    <string name="dns_paste">Serverekî pê ve bike</string>
+    <string name="dns_scan">QR bişopîne</string>
+    <string name="dns_auto">Xweber</string>
+    <string name="dns_auto_desc">Hemû serveran diceribîne û yê pêşî ku bersiv da digire</string>
+    <string name="dns_own">Serverên min</string>
+    <string name="dns_public">Serverên giştî</string>
+    <string name="dns_public_note">Dildaran ev danîne û dibe ku tenê dema înternet qut be wan vekin. Heke yek jî bersiv nede, serverê xwe lê zêde bike: lînkek soar://</string>
+    <string name="dns_added">%d server hatin zêdekirin</string>
+    <string name="dns_nothing_added">Serverê DNS nehat dîtin. Pêşî lînkek soar:// kopî bike</string>
+    <string name="dns_scan_title">Serverên DNS yên vê torê</string>
+    <string name="dns_scan_about">Dibîne ka ji nêzî 2600 serverên DNS kîjan li ser tora te tunelê derbas dikin. Berî qutbûna înternetê bike; nêzî deqeyekê dikişîne.</string>
+    <string name="dns_scan_running">Tê şopandin… heta niha %d dixebitin</string>
+    <string name="dns_scan_done">%d serverên DNS li vir dixebitin û ji bo girêdana din hatin tomarkirin.</string>
+    <string name="dns_scan_none">Yek jî nexebitî. An ev tor wan asteng dike, an serverên giştî girtî ne.</string>
+    <string name="dns_scan_start">DNS bişopîne</string>
+    <string name="dns_scan_stop">Rawestîne</string>
+    <string name="dns_scan_failed">Şopandin nehat kirin</string>
+    <string name="dns_remove">Rake</string>
 </resources>

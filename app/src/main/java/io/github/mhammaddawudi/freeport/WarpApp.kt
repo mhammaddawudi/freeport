@@ -66,6 +66,12 @@ class WarpApp : Application() {
     var publicPool: io.github.mhammaddawudi.freeport.core.ConfigsTunnel? = null
         private set
 
+    /** Null in the simulated build. */
+    var dnsTunnel: io.github.mhammaddawudi.freeport.core.dns.DnsTunnel? = null
+        private set
+
+    lateinit var dnsServers: io.github.mhammaddawudi.freeport.core.dns.DnsServers
+        private set
     lateinit var subscriptions: io.github.mhammaddawudi.freeport.core.subs.Subscriptions
         private set
     lateinit var trafficMeter: TrafficMeter
@@ -98,6 +104,7 @@ class WarpApp : Application() {
                 (engine.state.value as? io.github.mhammaddawudi.freeport.core.ConnectionState.Connected)?.socksPort?.takeIf { it > 0 }
             },
         )
+        dnsServers = io.github.mhammaddawudi.freeport.core.dns.DnsServers(this)
         val cache = if (CoreProvider.isNative) PrefsEndpointCache(this) else NoEndpointCache
         val relay = if (CoreProvider.isNative) PsiphonRelay(this) else null
         val board = if (CoreProvider.isNative && BuildConfig.EDGE_BOARD_URL.isNotBlank()) {
@@ -108,11 +115,13 @@ class WarpApp : Application() {
         engine = WarpEngine(
             this, settings, CoreProvider.core, cache, relay, board,
             networkOf = { NetworkKey.current(this) },
+            online = { NetworkKey.isOnline(this) },
             traffic = TunnelTraffic(if (CoreProvider.isNative) UidTrafficMeter() else null),
             direct = if (CoreProvider.isNative) {
                 mapOf(
                     Protocol.Psiphon to PsiphonDirect(this),
                     Protocol.Tor to TorTunnel(this),
+                    Protocol.Dns to io.github.mhammaddawudi.freeport.core.dns.DnsTunnel(this, dnsServers).also { dnsTunnel = it },
                     Protocol.Configs to io.github.mhammaddawudi.freeport.core.ConfigsTunnel(this, BuildConfig.EDGE_BOARD_URL)
                         .also { publicPool = it },
                     Protocol.Mine to io.github.mhammaddawudi.freeport.core.subs.MyConfigsTunnel(subscriptions),
@@ -121,7 +130,7 @@ class WarpApp : Application() {
                 emptyMap()
             },
             scout = if (CoreProvider.isNative) {
-                BackgroundScout(CoreProvider.core, board, UidTrafficMeter(), java.io.File(filesDir, "identity/probe"))
+                BackgroundScout(CoreProvider.core, board, UidTrafficMeter())
             } else {
                 null
             },

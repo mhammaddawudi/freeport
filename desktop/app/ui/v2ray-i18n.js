@@ -3,6 +3,11 @@
 
 for (const [lang, words] of Object.entries({
  "en": {
+  "home_v2ray_title": "Free V2Ray configs",
+  "home_v2ray_desc": "Hundreds of free configs, tested on your network. Another way in when WARP is blocked.",
+  "home_v2ray_stuck_title": "Taking too long? Try V2Ray",
+  "home_v2ray_stuck_desc": "The free public configs often get through where this network blocks WARP.",
+  "home_v2ray_open": "Open",
   "tab_configs": "V2Ray",
   "configs_title": "V2Ray",
   "configs_subtitle": "{1} configs · {2} subscriptions",
@@ -74,6 +79,11 @@ for (const [lang, words] of Object.entries({
   "configs_page_public": "Public"
  },
  "fa": {
+  "home_v2ray_title": "کانفیگ‌های رایگان V2Ray",
+  "home_v2ray_desc": "صدها کانفیگ رایگان که روی شبکه‌ی خودتان تست می‌شوند. راه دیگری برای وقتی که وارپ بسته است.",
+  "home_v2ray_stuck_title": "وصل نمی‌شود؟ V2Ray را امتحان کنید",
+  "home_v2ray_stuck_desc": "کانفیگ‌های رایگان عمومی خیلی وقت‌ها از شبکه‌ای که وارپ را بسته رد می‌شوند.",
+  "home_v2ray_open": "باز کردن",
   "tab_configs": "V2Ray",
   "configs_title": "V2Ray",
   "configs_subtitle": "{1} کانفیگ · {2} اشتراک",
@@ -145,6 +155,11 @@ for (const [lang, words] of Object.entries({
   "configs_page_public": "عمومی"
  },
  "ckb": {
+  "home_v2ray_title": "کانفیگی بەخۆڕایی V2Ray",
+  "home_v2ray_desc": "سەدان کانفیگی بەخۆڕایی کە لەسەر تۆڕەکەی خۆت تاقی دەکرێنەوە. ڕێگەیەکی تر کاتێک WARP داخراوە.",
+  "home_v2ray_stuck_title": "پەیوەست نابێت؟ V2Ray تاقی بکەرەوە",
+  "home_v2ray_stuck_desc": "کانفیگە گشتییە بەخۆڕاییەکان زۆرجار لەو تۆڕانەدا کاردەکەن کە WARP دادەخەن.",
+  "home_v2ray_open": "کردنەوە",
   "tab_configs": "V2Ray",
   "configs_title": "V2Ray",
   "configs_subtitle": "{1} کانفیگ · {2} بەشداریکردن",
@@ -216,6 +231,11 @@ for (const [lang, words] of Object.entries({
   "configs_page_public": "گشتی"
  },
  "kmr": {
+  "home_v2ray_title": "Konfîgên V2Ray yên belaş",
+  "home_v2ray_desc": "Bi sedan konfîgên belaş, li ser tora te têne ceribandin. Rêyeke din dema WARP girtî be.",
+  "home_v2ray_stuck_title": "Pir dirêj dikişîne? V2Ray biceribîne",
+  "home_v2ray_stuck_desc": "Konfîgên giştî yên belaş gelek caran li torên ku WARP digirin dixebitin.",
+  "home_v2ray_open": "Veke",
   "tab_configs": "V2Ray",
   "configs_title": "V2Ray",
   "configs_subtitle": "{1} konfîg · {2} abonetî",
@@ -287,6 +307,11 @@ for (const [lang, words] of Object.entries({
   "configs_page_public": "Giştî"
  },
  "zh": {
+  "home_v2ray_title": "免费 V2Ray 配置",
+  "home_v2ray_desc": "数百个免费配置，在你的网络上测试。WARP 被封锁时的另一条路。",
+  "home_v2ray_stuck_title": "连接太慢？试试 V2Ray",
+  "home_v2ray_stuck_desc": "在封锁 WARP 的网络上，免费公共配置往往能连通。",
+  "home_v2ray_open": "打开",
   "tab_configs": "V2Ray",
   "configs_title": "V2Ray",
   "configs_subtitle": "{1} 个配置 · {2} 个订阅",
@@ -358,6 +383,11 @@ for (const [lang, words] of Object.entries({
   "configs_page_public": "公共"
  },
  "ru": {
+  "home_v2ray_title": "Бесплатные конфиги V2Ray",
+  "home_v2ray_desc": "Сотни бесплатных конфигов, проверенных в вашей сети. Другой путь, когда WARP заблокирован.",
+  "home_v2ray_stuck_title": "Слишком долго? Попробуйте V2Ray",
+  "home_v2ray_stuck_desc": "Бесплатные публичные конфиги часто проходят там, где сеть блокирует WARP.",
+  "home_v2ray_open": "Открыть",
   "tab_configs": "V2Ray",
   "configs_title": "V2Ray",
   "configs_subtitle": "Конфигов: {1} · подписок: {2}",

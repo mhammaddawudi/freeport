@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use freeport_engine::engine::{Engine, Phase};
+use freeport_engine::model::Protocol;
 use freeport_engine::net::evict;
 use freeport_engine::net::front::Front;
 use freeport_engine::net::lan::{self, LanShare};
@@ -27,6 +28,8 @@ pub struct Session {
     tun: Arc<tun::Tun>,
     /// The listeners for devices on the same Wi-Fi, while that is on.
     lan: Mutex<Option<LanShare>>,
+    /// The protocol the last connection was started with.
+    connected_with: Mutex<Option<Protocol>>,
 }
 
 impl Session {
@@ -51,6 +54,7 @@ impl Session {
             holds_proxy: AtomicBool::new(false),
             tun: Arc::new(tun::Tun::default()),
             lan: Mutex::new(None),
+            connected_with: Mutex::new(None),
         };
         session.share_lan().await;
         session
@@ -121,7 +125,7 @@ impl Session {
         if settings.tun && !before.tun && tun::is_available() {
             let tun = self.tun.clone();
             let (port, scope) = (settings.socks_port, tun_scope(&settings));
-            let granted = tauri::async_runtime::spawn_blocking(move || tun.authorize(port, &scope))
+            let granted = tauri::async_runtime::spawn_blocking(move || tun.authorize(port, &scope, true))
                 .await
                 .map_err(|error| anyhow!("{error}"))?;
             if let Err(error) = granted {
@@ -163,7 +167,7 @@ impl Session {
         let tun = self.tun.clone();
         let scope = tun_scope(&settings);
         std::thread::spawn(move || {
-            if let Err(error) = tun.authorize(settings.socks_port, &scope) {
+            if let Err(error) = tun.authorize(settings.socks_port, &scope, true) {
                 log::warn!(target: "freeport", "[-] tun: {error:#}; it will be asked for again on connecting");
             }
         });
@@ -190,7 +194,15 @@ impl Session {
 
     pub async fn connect(&self) -> Result<()> {
         let engine = self.engine()?;
-        engine.connect(self.settings()).await;
+        let settings = self.settings();
+        // The interface is built differently for the DNS tunnel, which must reach
+        // other DNS servers; it starts again once the new session is up.
+        let was = self.connected_with.lock().replace(settings.protocol);
+        if self.tun.is_running() && (was == Some(Protocol::Dns)) != (settings.protocol == Protocol::Dns) {
+            let tun = self.tun.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || tun.stop()).await;
+        }
+        engine.connect(settings).await;
         Ok(())
     }
 
@@ -232,7 +244,7 @@ impl Session {
         let scope = tun_scope(&settings);
         let tun = self.tun.clone();
         std::thread::spawn(move || {
-            if let Err(error) = tun.apply(settings.socks_port, &scope) {
+            if let Err(error) = tun.apply(settings.socks_port, &scope, settings.protocol != Protocol::Dns) {
                 log::warn!(target: "freeport", "[-] tun: {error:#}");
             }
         });

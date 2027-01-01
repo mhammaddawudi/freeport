@@ -1,5 +1,12 @@
 package io.github.mhammaddawudi.freeport.core
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.DataInputStream
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -54,34 +61,56 @@ object SocksProbe {
         "telegram.org" to "/",
         "www.instagram.com" to "/",
     )
-    const val REACH_TIMEOUT_MS = 6_000
 
     /**
-     * Whether real data comes back from outside Cloudflare: true as soon as
-     * any of [OUTSIDE] answers with an HTTP status line. Blocking.
+     * Whether real data comes back from outside Cloudflare: [opensNeeded] new
+     * connections to [OUTSIDE] answered, and one of Telegram's data centres.
+     * More than one is asked for before a session starts: a tunnel filtered
+     * in bursts lets one connection through and drops most others, so every
+     * new reel waits. Returns as soon as enough answered, so a good tunnel
+     * costs a round trip and a dead one [withinMs]. A single one starts with
+     * two connections and adds the rest only when those are slow.
      */
-    fun reaches(port: Int, timeoutMs: Int = REACH_TIMEOUT_MS): Boolean =
-        OUTSIDE.any { (host, path) -> answers(port, host, path, timeoutMs) } &&
-            TELEGRAM_DCS.any { dc -> carries(port, dc, timeoutMs) }
-
-    /**
-     * Of [tries] fresh connections one after another, how many answered.
-     * A tunnel filtered in bursts lets one download through and drops most
-     * new connections, so every new reel waits; one download cannot tell.
-     * Stops as soon as too many have failed to reach [OPENS_NEEDED]. Blocking.
-     */
-    fun opens(port: Int, tries: Int = OPENS_TRIED, timeoutMs: Int = OPEN_TIMEOUT_MS): Int {
-        var opened = 0
-        for (index in 0 until tries) {
-            val (host, path) = OUTSIDE[index % OUTSIDE.size]
-            if (answers(port, host, path, timeoutMs)) opened++
-            if (opened + (tries - index - 1) < OPENS_NEEDED) break
+    suspend fun healthy(port: Int, opensNeeded: Int = 1, withinMs: Int = HEALTHY_WITHIN_MS): Boolean {
+        val answers = Channel<Pair<Boolean, Boolean>>(Channel.UNLIMITED)
+        val hosts = if (opensNeeded > 1) OUTSIDE + OUTSIDE.first() else OUTSIDE
+        // A scope of their own: a blocking read does not end with its
+        // coroutine, and the answer must not wait for the slowest of them.
+        val background = CoroutineScope(Dispatchers.IO)
+        val holdBack = if (opensNeeded > 1) 0L else SECOND_WAVE_MS
+        try {
+            hosts.forEachIndexed { index, (host, path) ->
+                background.launch {
+                    if (index > 0) delay(holdBack)
+                    answers.trySend(true to answers(port, host, path, withinMs))
+                }
+            }
+            TELEGRAM_DCS.forEachIndexed { index, dc ->
+                background.launch {
+                    if (index > 0) delay(holdBack)
+                    answers.trySend(false to carries(port, dc, withinMs))
+                }
+            }
+            var sites = 0
+            var telegram = false
+            return withTimeoutOrNull(withinMs.toLong()) {
+                repeat(hosts.size + TELEGRAM_DCS.size) {
+                    val (site, ok) = answers.receive()
+                    if (site && ok) sites++
+                    if (!site && ok) telegram = true
+                    if (sites >= opensNeeded && telegram) return@withTimeoutOrNull true
+                }
+                false
+            } ?: false
+        } finally {
+            background.cancel()
         }
-        return opened
     }
-    const val OPENS_TRIED = 4
+    private const val SECOND_WAVE_MS = 1_500L
+
+    /** How many new connections must open before Automatic trusts a tunnel, of the four it tries. */
     const val OPENS_NEEDED = 3
-    private const val OPEN_TIMEOUT_MS = 4_000
+    const val HEALTHY_WITHIN_MS = 7_000
 
     /**
      * Telegram's own data centres, by address: the app talks to these, not to

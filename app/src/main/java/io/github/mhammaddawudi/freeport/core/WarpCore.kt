@@ -143,6 +143,8 @@ data class Endpoint(
     val ip: String,
     val port: Int,
     val rttMs: Long,
+    /** The server name a MASQUE edge answered to, sent again next time; empty when not known. */
+    val name: String = "",
 ) {
     val socket: String get() = if (ip.contains(':')) "[$ip]:$port" else "$ip:$port"
 }

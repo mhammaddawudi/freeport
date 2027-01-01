@@ -50,14 +50,19 @@ CRATE="$(dirname "$(grep -l 'cdylib' "$CORE_SRC"/*/Cargo.toml | head -1)")"
 echo "==> warp core"
 "$ROOT/scripts/rebrand-core.sh" "$CRATE"
 # Freeport's changes to the core, written against the renamed sources.
-for patch in "$ROOT"/scripts/core-patches/*.patch; do
-  if patch -p2 -d "$CRATE" -N --dry-run -s < "$patch" >/dev/null 2>&1; then
-    patch -p2 -d "$CRATE" -N -s < "$patch"
-  elif patch -p2 -d "$CRATE" -R --dry-run -s < "$patch" >/dev/null 2>&1; then
-    echo "   $(basename "$patch") is already in"
-  else
-    echo "$(basename "$patch") does not apply to this core" >&2; exit 1
+# Later ones build on earlier ones, so what is in already shows from the end:
+# the last patch that would come out cleanly is the last one that went in.
+patches=("$ROOT"/scripts/core-patches/*.patch)
+in=0
+for ((n = ${#patches[@]}; n > 0; n--)); do
+  if patch -p2 -d "$CRATE" -R --dry-run -s < "${patches[n-1]}" >/dev/null 2>&1; then
+    in=$n; echo "   $in of ${#patches[@]} patches are already in"; break
   fi
+done
+for patch in "${patches[@]:in}"; do
+  patch -p2 -d "$CRATE" -N --dry-run -s < "$patch" >/dev/null 2>&1 ||
+    { echo "$(basename "$patch") does not apply to this core" >&2; exit 1; }
+  patch -p2 -d "$CRATE" -N -s < "$patch"
 done
 
 # Each ABI needs its own BoringSSL, core and shim.

@@ -39,18 +39,13 @@ impl Engine {
             self.note_reach(Protocol::Configs, ms as i64);
         }
         tokio::spawn(async move {
-            // HTTP/2 shows only once a real handshake answers: Cloudflare's
-            // TCP 443 accepts on networks that then drop the tunnel itself.
-            let masque = {
-                let engine = engine.clone();
-                let base = base.clone();
-                tokio::spawn(async move {
-                    engine.ping(Protocol::MasqueH3, &base).await;
-                    engine.ping(Protocol::MasqueH2, &base).await;
-                })
-            };
-            engine.ping(Protocol::WireGuard, &base).await;
-            let _ = masque.await;
+            // Only HTTP/2 reads switches of its own; the carrier goes with each scan.
+            engine.core.apply_environment(&engine.tuned(&base.with_protocol(Protocol::MasqueH2)));
+            tokio::join!(
+                engine.ping(Protocol::MasqueH2, &base),
+                engine.ping(Protocol::MasqueH3, &base),
+                engine.ping(Protocol::WireGuard, &base),
+            );
             engine.probing.store(false, Ordering::SeqCst);
         });
     }
@@ -63,9 +58,6 @@ impl Engine {
         let settings = self.tuned(&base.with_protocol(protocol));
         let rtt = match self.core.identity(protocol).await {
             Ok(identity) => {
-                if protocol != Protocol::WireGuard {
-                    self.core.apply_environment(&settings);
-                }
                 match timeout(LANE, self.core.scan(&identity, &settings, &Default::default(), &Cancel::new())).await {
                     Ok(Ok(endpoint)) => Some(endpoint.rtt_ms as i64),
                     Ok(Err(_)) => Some(NO_ANSWER),

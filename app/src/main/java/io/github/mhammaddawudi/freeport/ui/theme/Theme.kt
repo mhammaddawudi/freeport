@@ -60,7 +60,7 @@ private fun lightScheme(p: WarpPalette) = lightColorScheme(
 @Composable
 fun WarpTheme(
     language: AppLanguage = AppLanguage.English,
-    theme: ThemeMode = ThemeMode.Dark,
+    theme: ThemeMode = ThemeMode.System,
     content: @Composable () -> Unit,
 ) {
     val dark = when (theme) {

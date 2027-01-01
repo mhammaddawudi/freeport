@@ -46,6 +46,8 @@ pub struct Core {
     identities: Mutex<std::collections::HashMap<&'static str, Arc<Identity>>>,
     probes: Mutex<std::collections::HashMap<&'static str, Arc<Identity>>>,
     ech: tokio::sync::Mutex<Option<Option<Vec<u8>>>>,
+    /// One per account: protocols that share one and start together must not each register it.
+    opening: [tokio::sync::Mutex<()>; 2],
 }
 
 impl Core {
@@ -64,9 +66,14 @@ impl Core {
         set("WARP_MASQUE_VALIDATE_SECS", "20");
         set("WARP_WG_VALIDATE_SECS", "15");
         set("WARP_WG_KEEPALIVE", &settings.keepalive_secs.to_string());
-        // Always set: the variable outlives the session, and an empty one keeps the core's default.
-        set("WARP_MASQUE_MTU", &if settings.masque_mtu > 0 { settings.masque_mtu.to_string() } else { String::new() });
+        self.apply_mtu(settings);
         set("WARP_HANDSHAKE_VIA", &self.handoff(settings));
+    }
+
+    /// Read as a tunnel starts, and HTTP/2 and HTTP/3 each have their own.
+    /// Always set: the variable outlives the session, and an empty one keeps the core's default.
+    pub fn apply_mtu(&self, settings: &Settings) {
+        set("WARP_MASQUE_MTU", &if settings.masque_mtu > 0 { settings.masque_mtu.to_string() } else { String::new() });
     }
 
     /// The country a MASQUE handshake is made from (see `native_exit`), with
@@ -93,6 +100,11 @@ impl Core {
         country.to_string()
     }
 
+    /// What the last network said about ECH may not hold on this one.
+    pub async fn forget_network(&self) {
+        *self.ech.lock().await = None;
+    }
+
     pub async fn identity(&self, protocol: Protocol) -> Result<Arc<Identity>> {
         self.open(protocol, "identity", &self.identities).await
     }
@@ -103,6 +115,22 @@ impl Core {
         self.open(protocol, "identity/probe", &self.probes).await
     }
 
+    pub async fn identity_of(&self, protocol: Protocol, spare: bool) -> Result<Arc<Identity>> {
+        if spare { self.probe_identity(protocol).await } else { self.identity(protocol).await }
+    }
+
+    /// The server name MASQUE goes by on this carrier now.
+    pub async fn name(&self, protocol: Protocol) -> Option<String> {
+        api::masque_name(carrier(protocol)?.into()).await
+    }
+
+    /// Puts a name that worked before first for the next scans and tunnels.
+    pub async fn prefer_name(&self, protocol: Protocol, name: &str) {
+        if let Some(h2) = carrier(protocol) {
+            api::prefer_masque_name(Some(h2), name).await;
+        }
+    }
+
     async fn open(
         &self,
         protocol: Protocol,
@@ -110,6 +138,7 @@ impl Core {
         slots: &Mutex<std::collections::HashMap<&'static str, Arc<Identity>>>,
     ) -> Result<Arc<Identity>> {
         let key = protocol.transport();
+        let _opening = self.opening[usize::from(key == "masque")].lock().await;
         if let Some(identity) = slots.lock().get(key).cloned() {
             return Ok(identity);
         }
@@ -158,10 +187,9 @@ impl Core {
             .with_mode(settings.scan_mode.wire_for(protocol))
             .with_ip(warp::prober::IpScan::parse(settings.ip_version.wire()));
         if protocol.is_tcp() {
-            // HTTP/2 rides TCP 443; the other MASQUE ports are QUIC-only and
-            // would spend most of the scan budget on probes that cannot answer.
-            request.ports = vec![443];
+            request.ports = warp::prober::MASQUE_H2_PORTS.to_vec();
         }
+        request.h2 = carrier(protocol);
         request.ech_config_list = self.ech(settings).await;
         request.excluded = excluded.clone();
         api::scan(identity, &request, cancel).await.map_err(|e| anyhow!("{e}"))
@@ -179,6 +207,7 @@ impl Core {
             .with_socks(SocketAddr::from(([127, 0, 0, 1], socks_port)))
             .with_profile(settings.effective_noize().wire());
         spec.keepalive = settings.keepalive_secs;
+        spec.h2 = carrier(settings.protocol);
         spec.ech = self.ech(settings).await;
 
         let cancel = Cancel::new();
@@ -219,6 +248,12 @@ impl Core {
         let handle = tokio::spawn(async move { warp::run_with(args).await.map_err(|e| anyhow!("{e}")) });
         Ok(CoreJob { cancel, handle })
     }
+}
+
+/// Whether MASQUE goes over HTTP/2; none for a protocol that is not MASQUE.
+/// It travels with each job, so both can scan at the same time.
+fn carrier(protocol: Protocol) -> Option<bool> {
+    (protocol.transport() == "masque").then(|| protocol.is_tcp())
 }
 
 fn pinned(settings: &Settings) -> Option<SocketAddr> {

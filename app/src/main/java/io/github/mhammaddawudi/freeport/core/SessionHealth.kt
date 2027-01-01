@@ -46,6 +46,11 @@ internal class SessionHealth(
         val busy = moving()
         if (now() < nextProbeAt) return null
         nextProbeAt = now() + PROBE_EVERY_MS
+        // Data that arrives says more than a test connection could.
+        if (busy && relayPort == null) {
+            tunnelMisses = 0
+            return null
+        }
 
         if (!carries(tunnelPort)) {
             // Under a heavy load — a video, say — the test connection can wait
@@ -113,7 +118,7 @@ internal class SessionHealth(
         const val PROBE_EVERY_MS = 15_000L
 
         /** After a miss the next probe comes sooner, so a dead hop is found in seconds. */
-        const val RETRY_AFTER_MISS_MS = 5_000L
+        const val RETRY_AFTER_MISS_MS = 2_000L
 
         /** Misses in a row before the tunnel counts as dead. */
         const val TUNNEL_MISSES = 3

@@ -82,6 +82,11 @@ jobs:
         shell: bash
         run: freeport/desktop/scripts/build-xray.sh ${{ matrix.target }}
 
+      # Freeport's own DNS tunnel client, for when the internet is cut.
+      - name: DNS tunnel helper
+        shell: bash
+        run: freeport/desktop/scripts/build-dns.sh ${{ matrix.target }}
+
       - name: Tests
         working-directory: freeport/desktop
         run: cargo test -p freeport-engine -p freeport-desktop

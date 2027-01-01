@@ -23,6 +23,9 @@ android {
     // the engine logs through it, so it answers with defaults there.
     testOptions { unitTests.isReturnDefaultValues = true }
 
+    // The public DNS servers, one list shared with the desktop app.
+    sourceSets["main"].assets.srcDir("../dns/shared")
+
     namespace = "io.github.mhammaddawudi.freeport"
     compileSdk = 34
     // The SDK on this machine has platform 34; 35 is not needed by anything here.
@@ -37,8 +40,8 @@ android {
         applicationId = "io.github.mhammaddawudi.freeport"
         minSdk = 26
         targetSdk = 34
-        versionCode = 29
-        versionName = "3.4.0"
+        versionCode = 30
+        versionName = "3.5.0"
         // Where edges measured by people on the same operator are shared
         // (server/edge-board). Empty turns sharing off; each phone still
         // learns its own fast edges per operator.

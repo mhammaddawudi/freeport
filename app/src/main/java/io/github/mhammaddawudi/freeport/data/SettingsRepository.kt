@@ -16,7 +16,7 @@ data class WarpSettings(
      */
     val homeProtocol: Protocol = Protocol.Auto,
     val language: AppLanguage = AppLanguage.English,
-    val theme: ThemeMode = ThemeMode.Dark,
+    val theme: ThemeMode = ThemeMode.System,
     /** Whole device, or only the apps in [tunneledApps]. */
     val tunnelMode: TunnelMode = TunnelMode.WholeDevice,
     /** Package names picked, used only in [TunnelMode.SelectedApps]. */
@@ -111,7 +111,7 @@ class SettingsRepository(context: Context) {
         val protocol = Protocol.fromId(prefs.getString(KEY_PROTOCOL, null))
         return WarpSettings(
             protocol = protocol,
-            homeProtocol = Protocol.fromId(prefs.getString(KEY_HOME_PROTOCOL, null) ?: protocol.takeIf { !it.isV2Ray }?.id),
+            homeProtocol = Protocol.fromId(prefs.getString(KEY_HOME_PROTOCOL, null) ?: protocol.takeIf { !it.hasOwnTab }?.id),
             language = AppLanguage.fromTag(prefs.getString(KEY_LANGUAGE, null)),
             theme = ThemeMode.fromWire(prefs.getString(KEY_THEME, null)),
             tunnelMode = TunnelMode.fromWire(prefs.getString(KEY_TUNNEL_MODE, null)),
@@ -154,6 +154,11 @@ class SettingsRepository(context: Context) {
         val editor = prefs.edit()
         if (prefs.getString(KEY_SCAN, null) == ScanMode.Swift.wire) {
             editor.putString(KEY_SCAN, ScanMode.Balanced.wire)
+        }
+        // Dark was the default and was saved with every other setting, so it says
+        // nothing about what the person chose. Light was always a choice.
+        if (version < 4 && prefs.getString(KEY_THEME, null) == ThemeMode.Dark.wire) {
+            editor.remove(KEY_THEME)
         }
         editor.putInt(KEY_VERSION, SCHEMA_VERSION).apply()
     }
@@ -199,7 +204,7 @@ class SettingsRepository(context: Context) {
 
         const val FILE = "warp.settings"
         const val KEY_VERSION = "schema_version"
-        const val SCHEMA_VERSION = 3
+        const val SCHEMA_VERSION = 4
         const val KEY_LANGUAGE = "language"
         const val KEY_THEME = "theme"
         const val KEY_PROTOCOL = "protocol"

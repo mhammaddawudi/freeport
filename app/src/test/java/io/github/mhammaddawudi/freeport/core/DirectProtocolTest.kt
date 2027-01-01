@@ -9,8 +9,8 @@ import org.junit.Test
 class DirectProtocolTest {
 
     @Test
-    fun `psiphon, tor and the v2ray configs, public and own, are tunnels of their own, the rest ride cloudflare`() {
-        val own = setOf(Protocol.Psiphon, Protocol.Tor, Protocol.Configs, Protocol.Mine)
+    fun `psiphon, tor, dns and the v2ray configs, public and own, are tunnels of their own, the rest ride cloudflare`() {
+        val own = setOf(Protocol.Psiphon, Protocol.Tor, Protocol.Configs, Protocol.Mine, Protocol.Dns)
         own.forEach { assertTrue(it.isDirect) }
         Protocol.entries.filter { it !in own }.forEach { assertFalse(it.isDirect) }
     }

@@ -268,4 +268,35 @@
     <string name="configs_menu_paste">هێنان لە کلیپبۆرد</string>
     <string name="configs_clipboard_empty">کلیپبۆرد هیچ بەستەرێکی کۆنفیگ یان بەشداری تێدا نییە.</string>
     <string name="configs_scan_prompt">کامێرا بگرە سەر QR کۆدی کۆنفیگ یان بەشداری</string>
+
+    <!-- The way to the public V2Ray configs on the home screen -->
+    <string name="home_v2ray_title">کانفیگی بەخۆڕایی V2Ray</string>
+    <string name="home_v2ray_desc">سەدان کانفیگی بەخۆڕایی کە لەسەر تۆڕەکەی خۆت تاقی دەکرێنەوە. ڕێگەیەکی تر کاتێک WARP داخراوە.</string>
+    <string name="home_v2ray_stuck_title">پەیوەست نابێت؟ V2Ray تاقی بکەرەوە</string>
+    <string name="home_v2ray_stuck_desc">کانفیگە گشتییە بەخۆڕاییەکان زۆرجار لەو تۆڕانەدا کاردەکەن کە WARP دادەخەن.</string>
+    <string name="home_v2ray_open">کردنەوە</string>
+
+    <!-- The DNS tab -->
+    <string name="tab_dns">DNS</string>
+    <string name="protocol_trait_dns">بۆ کاتی پچڕانی ئینتەرنێت · خاو</string>
+    <string name="dns_title">بۆ کاتێک ئینتەرنێت پچڕاوە</string>
+    <string name="dns_about">پەیوەندییەکەت لەناو پرسیارەکانی DNS دەنێرێت، کە زۆرجار هێشتا کراوەیە کاتێک ڕێگاکانی تر داخراون. خاوە: بۆ نامە و خوێندنەوە باشە، نەک ڤیدیۆ. دۆزینەوەی ڕێگا لەوانەیە تا سێ خولەک بخایەنێت.</string>
+    <string name="dns_paste">لکاندنی سێرڤەر</string>
+    <string name="dns_scan">سکانی QR</string>
+    <string name="dns_auto">خۆکار</string>
+    <string name="dns_auto_desc">هەموو سێرڤەرەکان تاقی دەکاتەوە و یەکەمیان کە وەڵامی دایەوە دەهێڵێتەوە</string>
+    <string name="dns_own">سێرڤەرەکانی من</string>
+    <string name="dns_public">سێرڤەرە گشتییەکان</string>
+    <string name="dns_public_note">خۆبەخشان دایانناون و لەوانەیە تەنها لە کاتی پچڕانی ئینتەرنێت کارایان بکەن. ئەگەر هیچیان وەڵامی نەدایەوە، سێرڤەری خۆت زیاد بکە: لینکێکی ⁦soar://⁩</string>
+    <string name="dns_added">%d سێرڤەر زیادکرا</string>
+    <string name="dns_nothing_added">سێرڤەری DNS نەدۆزرایەوە. سەرەتا لینکێکی ⁦soar://⁩ کۆپی بکە</string>
+    <string name="dns_scan_title">سێرڤەرەکانی DNSی ئەم تۆڕە</string>
+    <string name="dns_scan_about">دەیدۆزێتەوە کام لە نزیکەی ٢٦٠٠ سێرڤەری DNS لەسەر تۆڕەکەت تونێلەکە تێدەپەڕێنن. پێش پچڕانی ئینتەرنێت ئەنجامی بدە؛ نزیکەی خولەکێک دەخایەنێت.</string>
+    <string name="dns_scan_running">سکان دەکرێت… تا ئێستا %d کار دەکەن</string>
+    <string name="dns_scan_done">%d سێرڤەری DNS لێرە کار دەکەن و بۆ پەیوەندیی داهاتوو پاشەکەوت کران.</string>
+    <string name="dns_scan_none">هیچیان کاریان نەکرد. یان ئەم تۆڕە بلۆکی کردوون، یان سێرڤەرە گشتییەکان کوژاونەتەوە.</string>
+    <string name="dns_scan_start">سکانی DNS</string>
+    <string name="dns_scan_stop">وەستان</string>
+    <string name="dns_scan_failed">سکانەکە ئەنجام نەدرا</string>
+    <string name="dns_remove">سڕینەوە</string>
 </resources>

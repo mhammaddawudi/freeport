@@ -5,6 +5,7 @@
 
 mod apps;
 mod awake;
+mod dns;
 mod session;
 mod v2ray;
 mod view;
@@ -282,6 +283,7 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(session.clone())
         .invoke_handler(tauri::generate_handler![snapshot, connect, disconnect, save_settings, traffic, logs, open_link, installed_apps, open_app, protocol_reach, probe_protocols, lan_info,
+            dns::dns_view, dns::dns_add, dns::dns_remove, dns::dns_select, dns::dns_scan,
             v2ray::mine_view, v2ray::mine_add, v2ray::mine_update, v2ray::mine_update_all, v2ray::mine_remove_subscription,
             v2ray::mine_set_auto, v2ray::mine_remove_config, v2ray::mine_remove_failed, v2ray::mine_select, v2ray::mine_test,
             v2ray::public_configs, v2ray::public_pinned, v2ray::public_pin, v2ray::clipboard_text, v2ray::qr_svg, v2ray::qr_read])

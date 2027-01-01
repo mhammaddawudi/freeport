@@ -80,9 +80,10 @@ class SpeedGuardTest {
     @Test
     fun `the floor never drops below what video needs`() {
         assertEquals(SpeedGuard.MIN_FLOOR_KBPS, SpeedGuard(400, now = { 0 }).floorKbps)
-        assertEquals(1_400L, SpeedGuard(4_000, now = { 0 }).floorKbps)
-        assertTrue(SpeedGuard(4_000, now = { 0 }).confirms(900))
-        assertFalse(SpeedGuard(4_000, now = { 0 }).confirms(2_000))
+        assertEquals(350L, SpeedGuard(1_000, now = { 0 }).floorKbps)
+        assertEquals("a fast start does not raise the bar past what video needs", SpeedGuard.MAX_FLOOR_KBPS, SpeedGuard(4_000, now = { 0 }).floorKbps)
+        assertTrue(SpeedGuard(4_000, now = { 0 }).confirms(300))
+        assertFalse("reels play at this", SpeedGuard(4_000, now = { 0 }).confirms(900))
     }
 
     @Test

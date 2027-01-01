@@ -25,6 +25,8 @@ pub enum Protocol {
     Mine,
     /// Tor through Snowflake: the last resort.
     Tor,
+    /// Inside DNS questions, from its own tab, for when the internet is cut.
+    Dns,
 }
 
 impl Protocol {
@@ -50,6 +52,7 @@ impl Protocol {
             Protocol::Mine => "My configs",
             Protocol::Psiphon => "Psiphon",
             Protocol::Tor => "Tor",
+            Protocol::Dns => "DNS",
         }
     }
 
@@ -64,6 +67,7 @@ impl Protocol {
             Protocol::Mine => "your own configs and subscriptions",
             Protocol::Psiphon => "outside Cloudflare, no cap",
             Protocol::Tor => "Snowflake, last resort, slow",
+            Protocol::Dns => "for when the internet is cut, slow",
         }
     }
 
@@ -77,12 +81,17 @@ impl Protocol {
 
     /// Psiphon and Tor leave from abroad on their own, without Cloudflare.
     pub fn is_direct(self) -> bool {
-        matches!(self, Protocol::Configs | Protocol::Mine | Protocol::Psiphon | Protocol::Tor)
+        matches!(self, Protocol::Configs | Protocol::Mine | Protocol::Psiphon | Protocol::Tor | Protocol::Dns)
     }
 
     /// One of the V2Ray tab's: the person's own configs or the public pool, never Home's.
     pub fn is_v2ray(self) -> bool {
         matches!(self, Protocol::Configs | Protocol::Mine)
+    }
+
+    /// Slow enough to miss a probe while still carrying, so silence does not end the session.
+    pub fn is_slow(self) -> bool {
+        matches!(self, Protocol::Tor | Protocol::Dns)
     }
 
     pub fn is_tcp(self) -> bool {
@@ -116,6 +125,7 @@ impl Protocol {
             Protocol::Mine => &[Protocol::Configs],
             Protocol::Psiphon => &[Protocol::MasqueH2, Protocol::MasqueH3, Protocol::WireGuard, Protocol::Tor],
             Protocol::Tor => &[Protocol::Psiphon, Protocol::MasqueH2],
+            Protocol::Dns => &[],
         }
     }
 
@@ -130,6 +140,7 @@ impl Protocol {
             "mine" | "my-configs" => Some(Protocol::Mine),
             "psiphon" => Some(Protocol::Psiphon),
             "tor" | "snowflake" => Some(Protocol::Tor),
+            "dns" => Some(Protocol::Dns),
             _ => None,
         }
     }

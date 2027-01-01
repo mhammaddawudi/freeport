@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="warp_background">#FF0E0D0C</color>
+    <!-- The window before the first frame; values-night has the dark one. -->
+    <color name="warp_background">#FFF4EFE6</color>
     <!-- The tile the mark was drawn on, flattened: the artwork's own tile and
          its outer field are dropped so the launcher's mask is the only shape. -->
     <color name="ic_launcher_background">#FF16161C</color>

@@ -266,4 +266,35 @@
     <string name="configs_menu_paste">Import from clipboard</string>
     <string name="configs_clipboard_empty">The clipboard holds no config or subscription link.</string>
     <string name="configs_scan_prompt">Point the camera at a config or subscription QR code</string>
+
+    <!-- The way to the public V2Ray configs on the home screen -->
+    <string name="home_v2ray_title">Free V2Ray configs</string>
+    <string name="home_v2ray_desc">Hundreds of free configs, tested on your network. Another way in when WARP is blocked.</string>
+    <string name="home_v2ray_stuck_title">Taking too long? Try V2Ray</string>
+    <string name="home_v2ray_stuck_desc">The free public configs often get through where this network blocks WARP.</string>
+    <string name="home_v2ray_open">Open</string>
+
+    <!-- The DNS tab -->
+    <string name="tab_dns">DNS</string>
+    <string name="protocol_trait_dns">For when the internet is cut · slow</string>
+    <string name="dns_title">For when the internet is cut</string>
+    <string name="dns_about">Carries your connection inside DNS questions, which often still get out when nothing else does. It is slow: good for messages and reading, not for video. Finding a way through can take up to three minutes.</string>
+    <string name="dns_paste">Paste a server</string>
+    <string name="dns_scan">Scan QR</string>
+    <string name="dns_auto">Automatic</string>
+    <string name="dns_auto_desc">Tries every server and keeps the first that answers</string>
+    <string name="dns_own">My servers</string>
+    <string name="dns_public">Public servers</string>
+    <string name="dns_public_note">Shared by volunteers, who may switch them on only while the internet is cut. If none answers, add a server of your own: a soar:// link.</string>
+    <string name="dns_added">%d servers added</string>
+    <string name="dns_nothing_added">No DNS server found. Copy a soar:// link first</string>
+    <string name="dns_scan_title">DNS servers on this network</string>
+    <string name="dns_scan_about">Finds which of about 2,600 DNS servers carry the tunnel on your network. Do it before the internet is cut; it takes about a minute.</string>
+    <string name="dns_scan_running">Scanning… %d work so far</string>
+    <string name="dns_scan_done">%d DNS servers work here. They are saved for the next connection.</string>
+    <string name="dns_scan_none">None worked. Either this network blocks them, or the public servers are off.</string>
+    <string name="dns_scan_start">Scan DNS</string>
+    <string name="dns_scan_stop">Stop</string>
+    <string name="dns_scan_failed">The scan could not run</string>
+    <string name="dns_remove">Remove</string>
 </resources>

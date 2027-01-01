@@ -10,10 +10,12 @@ mod upgrade;
 mod core;
 mod health;
 mod probe;
+mod race;
 mod native_exit;
 mod relay;
 pub mod configs;
 pub mod tor;
+pub mod dns;
 pub(crate) mod tuner;
 
 use std::sync::Arc;
@@ -84,8 +86,26 @@ impl Default for Status {
     }
 }
 
-const NETWORK_POLL: std::time::Duration = std::time::Duration::from_secs(3);
-const NETWORK_SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
+const NETWORK_POLL: Duration = Duration::from_secs(1);
+/// A switch comes as several changes; it counts once nothing has moved for this long.
+const NETWORK_SETTLE: Duration = Duration::from_secs(1);
+/// A line the interfaces do not show (IPv6 only, a tunnel of the person's own)
+/// is tried anyway after this.
+const NETWORK_WAIT: Duration = Duration::from_secs(20);
+
+/// Whether the session has to start over, now that the interfaces read `now`
+/// and it was started on `rode`. In any phase: losing the network takes the
+/// session out of Connected within seconds, so a switch is seldom seen there.
+fn must_restart(rode: &str, was_gone: bool, now: &str, phase: &Phase) -> bool {
+    if rode.is_empty() {
+        return !now.is_empty();
+    }
+    if now == rode {
+        // It came back as it was: a tunnel that is up may still carry.
+        return was_gone && *phase != Phase::Connected;
+    }
+    !now.is_empty() || *phase != Phase::Connected
+}
 
 /// Stops the network watcher with the session that started it.
 struct NetworkWatch(JoinHandle<()>);
@@ -100,6 +120,8 @@ pub struct Engine {
     pub front: Front,
     status: watch::Sender<Status>,
     session: Mutex<Option<JoinHandle<()>>>,
+    /// Counts sessions, so a restart meant for one never replaces a later one.
+    turn: std::sync::atomic::AtomicU64,
     /// Serialises connect and disconnect, so quick key presses cannot leave
     /// two sessions alive.
     control: tokio::sync::Mutex<()>,
@@ -107,29 +129,22 @@ pub struct Engine {
     pub(crate) cache: cache::EndpointCache,
     pub(crate) relay: Relay,
     pub(crate) tor: tor::Tor,
+    pub(crate) dns: dns::Dns,
     pub(crate) configs: configs::Configs,
     pub(crate) mine: configs::mine::Mine,
     /// Edges found too slow for video this session; scans and the shared
     /// list skip them.
     pub(crate) slow: Mutex<std::collections::HashSet<std::net::SocketAddr>>,
-    /// The fastest edge this session dropped as slow; better than nothing
-    /// when nothing faster comes up.
-    pub(crate) best_slow: Mutex<Option<attempt::SlowEdge>>,
-    /// Set while `best_slow` is connected: the judge keeps it however slow.
-    pub(crate) settling: std::sync::atomic::AtomicBool,
-    /// Set while Automatic still has another found edge to compare: a slow
-    /// edge then makes way for it at once, without a new search.
-    pub(crate) auto_has_more: std::sync::atomic::AtomicBool,
-    /// A faster edge found while a slow one carries the session; the next
-    /// attempt opens it first.
-    pub(crate) upgrade_to: Mutex<Option<upgrade::Upgrade>>,
-    /// Swaps onto a faster edge this session.
-    pub(crate) upgrades: std::sync::atomic::AtomicU32,
-    /// What the last judged edge carried, in KB/s.
-    pub(crate) judged_kbps: std::sync::atomic::AtomicU64,
-    /// Protocols that answered Automatic's scan this session but carried
-    /// nothing; the next round tries them last.
-    pub(crate) benched: Mutex<Vec<crate::model::Protocol>>,
+    /// A better tunnel, already open beside the session; the hold loop moves onto it.
+    pub(crate) next: Mutex<Option<race::Route>>,
+    /// The tunnel the session has just left, kept open while its last connections finish.
+    pub(crate) lingering: Mutex<Option<race::Helper>>,
+    /// When the session last moved between tunnels, so it does not keep moving.
+    pub(crate) moves: Mutex<Vec<Instant>>,
+    /// Held by whatever uses the identity the session does not.
+    pub(crate) trials: tokio::sync::Mutex<()>,
+    /// The network where Psiphon carried Automatic while WARP did not.
+    pub(crate) psiphon_carried_on: Mutex<Option<String>>,
     pub(crate) tuner: tuner::Tuner,
     /// Each protocol's last round trip on this network in ms; -1 when it did not answer.
     pub(crate) reach: Mutex<std::collections::HashMap<Protocol, i64>>,
@@ -144,21 +159,21 @@ impl Engine {
             front,
             status: watch::channel(Status::default()).0,
             session: Mutex::new(None),
+            turn: Default::default(),
             control: tokio::sync::Mutex::new(()),
             core: core::Core::default(),
             cache: cache::EndpointCache::load(),
             relay: Relay::default(),
             tor: tor::Tor::default(),
+            dns: dns::Dns::default(),
             configs: configs::Configs::default(),
             mine: if cfg!(test) { configs::mine::Mine::default() } else { configs::mine::Mine::load() },
             slow: Mutex::new(Default::default()),
-            best_slow: Mutex::new(None),
-            settling: Default::default(),
-            auto_has_more: Default::default(),
-            upgrade_to: Mutex::new(None),
-            upgrades: Default::default(),
-            judged_kbps: Default::default(),
-            benched: Mutex::new(Vec::new()),
+            next: Mutex::new(None),
+            lingering: Mutex::new(None),
+            moves: Mutex::new(Vec::new()),
+            trials: Default::default(),
+            psiphon_carried_on: Mutex::new(None),
             reach: Mutex::new(Default::default()),
             probing: Default::default(),
             native_exit_failed: Default::default(),
@@ -166,39 +181,35 @@ impl Engine {
         })
     }
 
-    /// Starts the session over when the computer moves to another network
-    /// while connected: a UDP tunnel keeps sending from the old one and would
-    /// sit dead until the health check gave up on it.
-    fn watch_network(self: Arc<Self>, settings: Settings) -> impl std::future::Future<Output = ()> + Send {
-        async move { self.watch_network_loop(settings).await }
-    }
-
-    async fn watch_network_loop(self: Arc<Self>, settings: Settings) {
-        let mut known = crate::net::netwatch::fingerprint();
+    /// Starts the session over when the computer moves to another network: a
+    /// tunnel keeps sending from the old one and would sit dead until the
+    /// health check gave up on it.
+    async fn watch_network(self: Arc<Self>, settings: Settings, rode: String, turn: u64) {
+        let mut seen = rode.clone();
+        let mut since = Instant::now();
+        let mut was_gone = false;
         loop {
             tokio::time::sleep(NETWORK_POLL).await;
-            let now = crate::net::netwatch::fingerprint();
-            if now.is_none() || now == known {
+            let Some(now) = crate::net::netwatch::fingerprint() else { continue };
+            if now != seen {
+                seen = now;
+                since = Instant::now();
                 continue;
             }
-            // A switch comes as several changes; act once it has settled.
-            tokio::time::sleep(NETWORK_SETTLE).await;
-            let settled = crate::net::netwatch::fingerprint();
-            if settled != now {
+            if since.elapsed() < NETWORK_SETTLE {
                 continue;
             }
-            let empty = settled.as_deref() == Some("");
-            known = settled;
-            if empty || self.status.borrow().phase != Phase::Connected {
+            let phase = self.status.borrow().phase.clone();
+            if !must_restart(&rode, was_gone, &now, &phase) {
+                was_gone = now.is_empty();
                 continue;
             }
-            log::info!(target: "freeport", "[*] the network changed; reconnecting on the new one");
-            // Its own task: connecting ends this session, and this watcher with it.
+            log::info!(target: "freeport", "[*] the network {}", if now.is_empty() { "went away" } else { "changed; reconnecting on the new one" });
+            // Its own task: the restart ends this session, and this watcher with it.
+            // Boxed: the session it starts runs a watcher of its own.
             let engine = self.clone();
-            let settings = settings.clone();
-            // Boxed: the session this starts runs a watcher of its own.
             let again: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
-                Box::pin(async move { engine.connect(settings).await });
+                Box::pin(async move { engine.restart(settings, turn).await });
             tokio::spawn(again);
             return;
         }
@@ -207,6 +218,10 @@ impl Engine {
     /// The person's own configs, for the V2Ray tab.
     pub fn mine(&self) -> &configs::mine::Mine {
         &self.mine
+    }
+
+    pub fn dns(&self) -> &dns::Dns {
+        &self.dns
     }
 
     /// The public config picked from the list; None for automatic.
@@ -246,9 +261,30 @@ impl Engine {
         let _control = self.control.lock().await;
         self.probing.store(false, std::sync::atomic::Ordering::SeqCst);
         self.stop_session().await;
+        self.begin(settings);
+    }
+
+    fn begin(self: &Arc<Self>, settings: Settings) {
+        let turn = self.turn.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let engine = self.clone();
-        let handle = tokio::spawn(async move { engine.run_session(settings).await });
-        *self.session.lock() = Some(handle);
+        *self.session.lock() = Some(tokio::spawn(async move { engine.run_session(settings, turn).await }));
+    }
+
+    /// Starts session `turn` over without passing through Idle, which would
+    /// give back the system proxy and take the interface down. Does nothing
+    /// when the person has stopped or replaced it meanwhile.
+    async fn restart(self: &Arc<Self>, settings: Settings, turn: u64) {
+        let _control = self.control.lock().await;
+        if self.turn.load(std::sync::atomic::Ordering::SeqCst) != turn {
+            return;
+        }
+        let Some(handle) = self.session.lock().take() else { return };
+        handle.abort();
+        let _ = handle.await;
+        let protocol = Some(settings.protocol);
+        self.status.send_replace(Status { phase: Phase::Preparing, protocol, ..Status::default() });
+        self.clear_session().await;
+        self.begin(settings);
     }
 
     pub async fn disconnect(&self) {
@@ -265,29 +301,59 @@ impl Engine {
             let _ = handle.await;
             log::info!(target: "freeport", "[*] disconnected");
         }
+        self.clear_session().await;
+        self.status.send_replace(Status::default());
+    }
+
+    async fn clear_session(&self) {
+        self.next.lock().take();
+        self.lingering.lock().take();
         // Aborting dropped the core job; Psiphon is a child process and is
         // stopped here rather than left to the drop.
         self.relay.stop().await;
         self.tor.stop().await;
+        self.dns.stop().await;
         self.configs.stop().await;
         self.mine.stop().await;
         self.front.point_at(0);
-        self.status.send_replace(Status::default());
     }
 
-    async fn run_session(self: Arc<Self>, chosen: Settings) {
+    /// Searching with no network only teaches the caches that everything is dead.
+    async fn await_network(&self, protocol: Protocol) -> String {
+        let by = Instant::now() + NETWORK_WAIT;
+        let mut told = false;
+        loop {
+            match crate::net::netwatch::fingerprint() {
+                Some(name) if !name.is_empty() => return name,
+                None => return String::new(),
+                Some(_) => {}
+            }
+            if Instant::now() >= by && crate::net::netwatch::has_route() {
+                return String::new();
+            }
+            if !told {
+                told = true;
+                log::info!(target: "freeport", "[*] no network; connecting as soon as there is one");
+                let reason = "no network".to_string();
+                self.update(|status| {
+                    *status = Status { phase: Phase::Reconnecting { attempt: 0, reason }, protocol: Some(protocol), ..Status::default() }
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    async fn run_session(self: Arc<Self>, chosen: Settings, turn: u64) {
+        let rode = self.await_network(chosen.protocol).await;
+        self.core.forget_network().await;
         let watcher: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
-            Box::pin(self.clone().watch_network(chosen.clone()));
+            Box::pin(self.clone().watch_network(chosen.clone(), rode, turn));
         let _network = NetworkWatch(tokio::spawn(watcher));
         let mut attempt: u32 = 0;
         let mut fallback: usize = 0;
-        let mut rotations: u32 = 0;
         self.slow.lock().clear();
-        *self.best_slow.lock() = None;
-        self.benched.lock().clear();
         self.native_exit_failed.store(false, std::sync::atomic::Ordering::SeqCst);
-        *self.upgrade_to.lock() = None;
-        self.upgrades.store(0, std::sync::atomic::Ordering::SeqCst);
+        self.moves.lock().clear();
         loop {
             let alternatives = chosen.protocol.alternatives();
             let current = match fallback {
@@ -302,29 +368,21 @@ impl Engine {
                     current.protocol.name()
                 );
             }
-            let mut outcome = self.attempt_once(&current).await;
-            // A slow connection beats none: once nothing faster comes up,
-            // go back to the best edge dropped as slow.
-            if !outcome.connected && (!outcome.rotate || rotations >= MAX_ROTATIONS) {
-                if let Some(settled) = self.settle_for_slow().await {
-                    outcome = settled;
-                }
-            }
-            self.front.point_at(0);
-            // A slow edge is swapped at once, while the status still says
-            // connecting, rather than after a backoff.
-            if outcome.rotate && rotations < MAX_ROTATIONS {
-                rotations += 1;
+            let outcome = self.attempt_once(&current).await;
+            // Another tunnel is up already, and the proxies point at it.
+            if self.next.lock().is_some() {
+                attempt = 0;
                 continue;
             }
-            rotations = 0;
+            self.front.point_at(0);
 
             if outcome.held >= STABLE {
                 attempt = 0;
                 fallback = 0;
             }
             attempt += 1;
-            if attempt % ATTEMPTS_PER_TRANSPORT == 0 {
+            // A whole search came back empty: the same one again would too.
+            if outcome.reason.starts_with("scan:") || attempt % ATTEMPTS_PER_TRANSPORT == 0 {
                 fallback = (fallback + 1) % (alternatives.len() + 1);
             }
             // Never give up on its own: drops usually come from a network
@@ -352,14 +410,11 @@ impl Engine {
 pub(crate) struct Outcome {
     pub reason: String,
     pub held: Duration,
-    pub connected: bool,
-    /// The edge came up but was too slow; try another straight away.
-    pub rotate: bool,
 }
 
 impl Outcome {
     pub fn failed(reason: impl Into<String>) -> Outcome {
-        Outcome { reason: reason.into(), held: Duration::ZERO, connected: false, rotate: false }
+        Outcome { reason: reason.into(), held: Duration::ZERO }
     }
 }
 
@@ -367,4 +422,39 @@ const BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const ATTEMPTS_PER_TRANSPORT: u32 = 2;
 const STABLE: Duration = Duration::from_secs(30);
-const MAX_ROTATIONS: u32 = 2;
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+
+    const HOME: &str = "en0=192.168.1.5";
+    const PHONE: &str = "en0=172.20.10.3";
+
+    #[test]
+    fn another_network_restarts_the_session_in_any_phase() {
+        let reconnecting = Phase::Reconnecting { attempt: 3, reason: String::new() };
+        for phase in [Phase::Connected, Phase::Unlocking, Phase::Scanning, Phase::Connecting, reconnecting] {
+            assert!(must_restart(HOME, false, PHONE, &phase), "{phase:?}");
+            assert!(must_restart(HOME, true, PHONE, &phase), "{phase:?} after a gap");
+        }
+    }
+
+    #[test]
+    fn a_lost_network_stops_the_search_but_not_a_live_tunnel() {
+        assert!(must_restart(HOME, false, "", &Phase::Unlocking));
+        assert!(!must_restart(HOME, false, "", &Phase::Connected));
+    }
+
+    #[test]
+    fn the_same_network_coming_back_leaves_a_live_tunnel_alone() {
+        assert!(!must_restart(HOME, true, HOME, &Phase::Connected));
+        assert!(must_restart(HOME, true, HOME, &Phase::Unlocking));
+        assert!(!must_restart(HOME, false, HOME, &Phase::Scanning));
+    }
+
+    #[test]
+    fn a_line_without_a_name_is_left_until_one_with_a_name_appears() {
+        assert!(!must_restart("", false, "", &Phase::Scanning));
+        assert!(must_restart("", false, PHONE, &Phase::Scanning));
+    }
+}

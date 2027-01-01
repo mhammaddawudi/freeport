@@ -166,7 +166,7 @@ class ConfigPool(
             }
             val quickest = healthy.sortedBy { it.delayMs }
             // The download decides: a quick answer often hides a line too thin for video.
-            val measured = (tester.measure(quickest.take(want.speedTested), want.windowMs) + quickest.drop(want.speedTested))
+            val measured = (tester.measure(quickest.take(want.speedTested), want.windowMs, uploads = want !== Depth.FIRST) + quickest.drop(want.speedTested))
                 .sortedWith(compareByDescending<ConfigTester.Healthy> { it.kbps }.thenBy { it.delayMs })
             val now = clock()
             synchronized(this@ConfigPool) {
